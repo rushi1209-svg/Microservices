@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
       - name: order-service
-        image: order-service:v1
-        imagePullPolicy: Never
+        image: mydockerhub/order-service:latest
+        imagePullPolicy: Always
         ports:
         - containerPort: 3001

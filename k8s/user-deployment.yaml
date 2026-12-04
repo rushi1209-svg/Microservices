@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
       - name: user-service
-        image: user-service:v1
-        imagePullPolicy: Never
+        image: mydockerhub/user-service:latest
+        imagePullPolicy: Always
         ports:
         - containerPort: 3000

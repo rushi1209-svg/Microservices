@@ -1,0 +1,54 @@
+name: Build and Push Images
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+
+  build-user:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Login DockerHub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build User Image
+        run: |
+          docker build \
+          -t ${{ secrets.DOCKERHUB_USERNAME }}/user-service:${{ github.sha }} \
+          ./user-service
+
+      - name: Push User Image
+        run: |
+          docker push \
+          ${{ secrets.DOCKERHUB_USERNAME }}/user-service:${{ github.sha }}
+
+  build-order:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Login DockerHub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build Order Image
+        run: |
+          docker build \
+          -t ${{ secrets.DOCKERHUB_USERNAME }}/order-service:${{ github.sha }} \
+          ./order-service
+
+      - name: Push Order Image
+        run: |
+          docker push \
+          ${{ secrets.DOCKERHUB_USERNAME }}/order-service:${{ github.sha }}
