@@ -134,12 +134,14 @@ Minikube Kubernetes Cluster
 
 ### 3.2 CI and CD Responsibilities
 
-**GitHub Actions (CI):**
+**GitHub Actions (CI and GitOps hand-off):**
 
 - Runs when qualifying changes are pushed to `main`, or when manually started.
 - Builds the User Service and Order Service Docker images.
 - Authenticates to Docker Hub using GitHub Actions secrets.
 - Pushes both `latest` and commit-SHA tags.
+- Rewrites the image fields in both Kubernetes Deployment manifests to use the commit-SHA tag.
+- Commits and pushes the updated manifests to the `main` branch using the built-in `GITHUB_TOKEN` permission `contents: write`.
 
 **Argo CD (CD):**
 
@@ -150,7 +152,7 @@ Minikube Kubernetes Cluster
 - Removes resources no longer declared in Git when pruning is enabled.
 - Reconciles manual drift when self-healing is enabled.
 
-**Important:** Building and pushing a new image does not, by itself, change the image tag in the Kubernetes manifests. Argo CD deploys the image reference declared in Git. To deploy a new immutable SHA image, update the corresponding image field in the Deployment manifest and commit that change, or configure an image updater separately. The workflow shown in this POC publishes both tags but does not automatically edit Kubernetes manifests.
+**Important:** Argo CD does not monitor Docker Hub for new tags. This updated workflow bridges CI and GitOps by changing the Deployment image references in `k8s/` to the exact commit-SHA tags, then committing those manifest changes to Git. Argo CD detects the Git change and deploys the image version declared in the manifests.
 
 ------------------------------------------------------------------------
 
@@ -174,6 +176,9 @@ on:
       - 'Order-service/**'
       - '.github/workflows/docker-build-push.yaml'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-and-push:
@@ -209,6 +214,39 @@ jobs:
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/order-service:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/order-service:${{ github.sha }}
+
+      - name: Update Kubernetes Manifests
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          sed -i -E "s|^([[:space:]]*image:[[:space:]]*).*user_service:.*$|\1${DOCKERHUB_USERNAME}/user_service:${IMAGE_TAG}|" k8s/user-deployment.yaml
+          sed -i -E "s|^([[:space:]]*image:[[:space:]]*).*order-service:.*$|\1${DOCKERHUB_USERNAME}/order-service:${IMAGE_TAG}|" k8s/order-deployment.yaml
+
+          echo "Updated Kubernetes image references:"
+          grep "image:" k8s/user-deployment.yaml
+          grep "image:" k8s/order-deployment.yaml
+
+          grep -q "image:.*${DOCKERHUB_USERNAME}/user_service:${IMAGE_TAG}" k8s/user-deployment.yaml
+          grep -q "image:.*${DOCKERHUB_USERNAME}/order-service:${IMAGE_TAG}" k8s/order-deployment.yaml
+
+          git diff --check
+
+      - name: Commit and Push Manifest Changes
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add k8s/user-deployment.yaml k8s/order-deployment.yaml
+
+          if git diff --cached --quiet; then
+            echo "No Kubernetes manifest changes detected."
+          else
+            git commit -m "Update Kubernetes image tags to ${IMAGE_TAG}"
+            git push origin HEAD:main
+          fi
 ```
 
 ### 4.2 Workflow Trigger Explanation
@@ -280,6 +318,78 @@ The workflow publishes these image references:
 7. Verify the image tags in the corresponding Docker Hub repositories.
 
 The screenshots show the workflow definition and the build/push steps. They do not show a particular successful workflow run, so success must be confirmed in the Actions run history.
+
+
+### 4.7 Update Kubernetes Deployment Manifests
+
+After both image builds and pushes succeed, the workflow updates the image fields in:
+
+- `k8s/user-deployment.yaml`
+- `k8s/order-deployment.yaml`
+
+The updated image references use `${{ github.sha }}` rather than the mutable `latest` tag. For example:
+
+```yaml
+image: rushi1209/user_service:<full-commit-sha>
+image: rushi1209/order-service:<full-commit-sha>
+```
+
+The actual SHA is supplied by GitHub Actions at runtime. The `sed -E` expressions retain the existing leading whitespace before `image:`. Preserving indentation is essential because YAML uses indentation to represent nesting.
+
+The workflow then prints the image lines, checks that both expected image references were updated, and runs `git diff --check` to detect whitespace errors. If either expected image line is missing, the workflow step fails rather than silently committing unchanged manifests.
+
+### 4.8 Commit and Push the Manifest Changes
+
+The workflow configures a Git identity for `github-actions[bot]`, stages only the two Deployment manifests, and checks whether there are staged changes.
+
+If there are changes, it creates a commit such as:
+
+```text
+Update Kubernetes image tags to <full-commit-sha>
+```
+
+It then pushes the commit to `main` using:
+
+```bash
+git push origin HEAD:main
+```
+
+The workflow declares:
+
+```yaml
+permissions:
+  contents: write
+```
+
+This grants the workflow's built-in `GITHUB_TOKEN` permission to write repository contents. In GitHub, verify **Settings → Actions → General → Workflow permissions** and ensure the workflow is allowed to have read and write permissions. Repository or organization policy and branch protection rules can still restrict pushes; if direct pushes to `main` are blocked, use a pull-request-based manifest update instead.
+
+### 4.9 Why the Workflow Does Not Run in an Infinite Loop
+
+The push trigger includes only:
+
+- `User-service/**`
+- `Order-service/**`
+- `.github/workflows/docker-build-push.yaml`
+
+It intentionally does not include `k8s/**`. Therefore, the bot's manifest-only commit does not match the configured path filter.
+
+In addition, pushes made using the repository's `GITHUB_TOKEN` do not normally trigger another workflow run, except for specific events such as `workflow_dispatch` and `repository_dispatch`. The path filter is an additional safeguard against repeated builds.
+
+A manual run started through `workflow_dispatch` is not restricted by the push path filter.
+
+### 4.10 GitHub Actions Workflow Permissions
+
+The `permissions` block is a top-level workflow setting, aligned with `name`, `on`, and `jobs`. It must not be indented under `jobs` or under an individual step.
+
+| Workflow instruction | Description |
+|---|---|
+| `permissions` | Defines the access granted to the workflow token. |
+| `contents: write` | Allows the workflow token to commit and push repository content, subject to repository policies. |
+| `GITHUB_TOKEN` | Short-lived token automatically provided by GitHub Actions to the workflow. |
+| `github.sha` | Full commit SHA associated with the workflow run; used as the image tag. |
+| `git add` | Stages only the Kubernetes Deployment manifests for the manifest-update commit. |
+| `git diff --cached --quiet` | Checks whether staged manifest changes exist before creating a commit. |
+
 
 ------------------------------------------------------------------------
 
@@ -560,7 +670,7 @@ kubectl get services -n default
 8. Argo CD synchronizes the Kubernetes resources.
 9. Kubernetes performs the rollout and starts Pods using the image reference in the Deployment manifest.
 
-**Important distinction:** The workflow in the screenshots builds both service images on each qualifying run. It does not update `k8s/*.yaml`. Argo CD watches Git manifests, not Docker Hub tags. A new image pushed under the same `latest` tag is not, by itself, a Git change that Argo CD can detect. For a traceable deployment, update the Deployment image to the commit-SHA tag and commit that manifest change, or add a separate image-update automation mechanism.
+**Important distinction:** Argo CD watches the Git repository and the `k8s/` path; it does not watch Docker Hub tags. The updated workflow makes a Git commit after pushing the images. That commit changes the two Deployment image references to the new SHA tags. This Git change is what Argo CD detects and synchronizes.
 
 ------------------------------------------------------------------------
 
@@ -759,6 +869,106 @@ GitHub Actions performs the CI portion by building and publishing the User Servi
 
 The Argo CD Application named `microservices-demo` monitors the `main` branch and uses automated synchronization, pruning and self-healing. The supplied dashboard screenshot records the Order Service and User Service Deployments and Services as Healthy and Synced.
 
-The workflow publishes image tags, while Kubernetes manifest changes in Git drive deployment changes. This separation between image publishing and GitOps deployment is an important part of the implementation.
+The updated workflow publishes image tags, updates the Kubernetes Deployment manifests to the exact SHA tags, and commits those changes to Git. Argo CD detects the manifest commit and reconciles the Minikube cluster. This keeps Git as the source of truth for the desired deployment state.
 
-**End of POC 02**
+
+------------------------------------------------------------------------
+
+## 16. End-to-End CI/CD Deployment Procedure
+
+### 16.1 One-Time Configuration
+
+1. Confirm the GitHub repository contains the `User-service/`, `Order-service/`, `k8s/`, `argocd/`, and `.github/workflows/` directories.
+2. Confirm that the Argo CD Application `microservices-demo` uses repository `https://github.com/rushi1209-svg/Microservices.git`, branch `main`, and path `k8s`.
+3. Confirm the Application has automated sync, prune and self-heal enabled.
+4. Add `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` as GitHub Actions repository secrets.
+5. Ensure the workflow token has repository contents write permission.
+6. Confirm both Docker Hub repositories exist and the workflow token can push to them.
+
+### 16.2 Trigger a Deployment
+
+From PowerShell, make a source-code change under `User-service/` or `Order-service/`, then commit and push it:
+
+```powershell
+git status
+git add .
+git commit -m "Update microservice application"
+git push origin main
+```
+
+If Git rejects the push because the remote contains commits that are not local, synchronize first. Use `git pull --rebase origin main`, resolve any reported conflicts carefully, and then push.
+
+### 16.3 Follow the GitHub Actions Run
+
+1. Open the GitHub repository and select **Actions**.
+2. Open the **Build and Push Microservices Images** run.
+3. Confirm checkout, Buildx setup and Docker Hub login succeed.
+4. Confirm both image build-and-push steps succeed.
+5. Confirm **Update Kubernetes Manifests** prints the two new SHA image references.
+6. Confirm **Commit and Push Manifest Changes** creates and pushes the manifest commit.
+
+### 16.4 Verify the Git Manifest Commit
+
+Open the repository's `k8s/user-deployment.yaml` and `k8s/order-deployment.yaml` files on branch `main`. Confirm each image uses the commit-SHA tag produced by the workflow. The image line must remain indented under its container definition.
+
+### 16.5 Verify Argo CD Reconciliation
+
+Open the Argo CD dashboard and select the `microservices-demo` Application. Wait for it to detect the new revision and complete synchronization. Confirm the Application is `Synced` and `Healthy`.
+
+From PowerShell, verify the live resources:
+
+```powershell
+kubectl get applications -n argocd
+kubectl get deployments -n default
+kubectl get pods -n default
+kubectl get services -n default
+```
+
+To confirm the image used by a Deployment:
+
+```powershell
+kubectl get deployment user-service -n default -o jsonpath="{.spec.template.spec.containers[*].image}"
+kubectl get deployment order-service -n default -o jsonpath="{.spec.template.spec.containers[*].image}"
+```
+
+The exact Deployment names must match the names in the supplied Kubernetes manifests.
+
+### 16.6 Expected Deployment Sequence
+
+The complete sequence is:
+
+```text
+Source code push to main
+        |
+        v
+GitHub Actions starts
+        |
+        v
+Build and push User Service image
+        |
+        v
+Build and push Order Service image
+        |
+        v
+Update both Kubernetes Deployment image tags
+        |
+        v
+Commit and push k8s manifest changes
+        |
+        v
+Argo CD detects the new Git revision
+        |
+        v
+Argo CD automated sync
+        |
+        v
+Kubernetes Deployment rollout
+        |
+        v
+New Pods run the commit-SHA images
+```
+
+**Important operational note:** GitHub Actions can complete successfully while Argo CD or Kubernetes still reports a deployment problem. CI success confirms that the images and manifest commit were produced. CD success must be verified separately in Argo CD and Kubernetes. A Pod can remain unhealthy if an image is unavailable, the tag is incorrect, or the application fails at runtime.
+
+**End of updated POC 02**
+
