@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
       - name: order-service
-        image: rushi1209/order-service:latest
+        image: rushi1209/order-service:1b272ad1bfb8adb202c174428676df8cc242481b
         imagePullPolicy: Always
         ports:
         - containerPort: 3001
