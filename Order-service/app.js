@@ -16,3 +16,4 @@ app.get("/orders", (req, res) => {
 app.listen(3001, () => {
   console.log("Order Service Started");
 });
+

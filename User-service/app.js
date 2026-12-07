@@ -16,3 +16,4 @@ app.get("/users", (req, res) => {
 app.listen(3000, () => {
   console.log("User Service Started");
 });
+
