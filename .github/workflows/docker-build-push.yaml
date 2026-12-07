@@ -1,3 +1,4 @@
+
 name: Build and Push Microservices Images
 
 on:
@@ -9,6 +10,10 @@ on:
       - 'Order-service/**'
       - '.github/workflows/docker-build-push.yaml'
   workflow_dispatch:
+
+# Allow GitHub Actions to update Kubernetes manifests in GitHub.
+permissions:
+  contents: write
 
 jobs:
   build-and-push:
@@ -44,3 +49,32 @@ jobs:
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/order-service:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/order-service:${{ github.sha }}
+
+      # Update Kubernetes Deployment manifests with the new image tags.
+      - name: Update Kubernetes Manifests
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          sed -i "s|image: .*user_service:.*|image: ${DOCKERHUB_USERNAME}/user_service:${IMAGE_TAG}|" k8s/user-deployment.yaml
+
+          sed -i "s|image: .*order-service:.*|image: ${DOCKERHUB_USERNAME}/order-service:${IMAGE_TAG}|" k8s/order-deployment.yaml
+
+          echo "Updated Kubernetes image references:"
+          grep "image:" k8s/user-deployment.yaml
+          grep "image:" k8s/order-deployment.yaml
+
+      # Commit and push the updated Kubernetes manifests to GitHub.
+      - name: Commit and Push Manifest Changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add k8s/user-deployment.yaml k8s/order-deployment.yaml
+
+          if git diff --cached --quiet; then
+            echo "No Kubernetes manifest changes detected."
+          else
+            git commit -m "Update Kubernetes image tags to ${GITHUB_SHA}"
+            git push origin HEAD:main
+          fi
