@@ -1,4 +1,3 @@
-
 name: Build and Push Microservices Images
 
 on:
@@ -9,9 +8,9 @@ on:
       - 'User-service/**'
       - 'Order-service/**'
       - '.github/workflows/docker-build-push.yaml'
+
   workflow_dispatch:
 
-# Allow GitHub Actions to update Kubernetes manifests in GitHub.
 permissions:
   contents: write
 
@@ -50,7 +49,7 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/order-service:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/order-service:${{ github.sha }}
 
-      # Update Kubernetes Deployment manifests with the new image tags.
+      # Update Kubernetes Deployment manifests with the new image tags
       - name: Update Kubernetes Manifests
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -64,7 +63,7 @@ jobs:
           grep "image:" k8s/user-deployment.yaml
           grep "image:" k8s/order-deployment.yaml
 
-      # Commit and push the updated Kubernetes manifests to GitHub.
+      # Commit and push updated manifests
       - name: Commit and Push Manifest Changes
         run: |
           git config user.name "github-actions[bot]"
