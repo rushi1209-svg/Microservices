@@ -1001,6 +1001,5 @@ Git remains the source of truth for deployment configuration.
 
 **End of POC 02.**
 
----
 
-**Manifest accuracy note:** The GitHub Actions workflow, Argo CD Application settings, image repositories, ports, replica counts, Service types and Helm values structure above are based on the project details available in this conversation. The Helm template snippets are reference implementations showing the required value bindings and resource configuration; the exact contents of the repository's `templates/*.yaml`, `_helpers.tpl` and `Chart.yaml` were not available for direct inspection while preparing this document. Preserve the committed versions of those files if their names, helpers, labels or metadata differ.
+
