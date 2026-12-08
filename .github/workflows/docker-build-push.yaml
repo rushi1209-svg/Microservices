@@ -1,3 +1,4 @@
+
 name: Build and Push Microservices Images
 
 on:
@@ -26,16 +27,17 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Verify Docker Hub Secrets
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          echo "Checking secrets..."
-
-          if [ -z "${{ secrets.DOCKERHUB_USERNAME }}" ]; then
-            echo "ERROR: DOCKERHUB_USERNAME secret is missing"
+          if [ -z "$DOCKERHUB_USERNAME" ]; then
+            echo "ERROR: DOCKERHUB_USERNAME is missing"
             exit 1
           fi
 
-          if [ -z "${{ secrets.DOCKERHUB_TOKEN }}" ]; then
-            echo "ERROR: DOCKERHUB_TOKEN secret is missing"
+          if [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "ERROR: DOCKERHUB_TOKEN is missing"
             exit 1
           fi
 
@@ -53,8 +55,8 @@ jobs:
           context: ./User-service
           push: true
           tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/user-service:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/user-service:${{ github.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/user_service:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/user_service:${{ github.sha }}
 
       - name: Build and Push Order Service
         uses: docker/build-push-action@v6
@@ -65,29 +67,34 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/order-service:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/order-service:${{ github.sha }}
 
-      - name: Update Kubernetes Manifests
+      - name: Update Helm Image Tags
         env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          sed -i "s|image: .*user-service:.*|image: ${DOCKERHUB_USERNAME}/user-service:${IMAGE_TAG}|" k8s/user-deployment.yaml
+          echo "Updating Helm values.yaml..."
 
-          sed -i "s|image: .*order-service:.*|image: ${DOCKERHUB_USERNAME}/order-service:${IMAGE_TAG}|" k8s/order-deployment.yaml
+          TAG_COUNT=$(grep -c '^    tag:' helm/microservices/values.yaml)
 
-          echo "Updated deployment manifests"
+          if [ "$TAG_COUNT" -ne 2 ]; then
+            echo "ERROR: Expected exactly 2 image tag entries"
+            exit 1
+          fi
 
-      - name: Commit and Push Manifest Changes
+          sed -i -E "s|^    tag: .*|    tag: ${IMAGE_TAG}|" helm/microservices/values.yaml
+
+          echo "Updated Helm image tags:"
+          grep -n '    tag:' helm/microservices/values.yaml
+
+      - name: Commit and Push Helm Changes
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add k8s/user-deployment.yaml
-          git add k8s/order-deployment.yaml
+          git add helm/microservices/values.yaml
 
-          if git diff --cached --quiet
-          then
-            echo "No manifest updates detected"
+          if git diff --cached --quiet; then
+            echo "No Helm changes detected"
           else
-            git commit -m "Update image tags to ${{ github.sha }}"
-            git push origin main
+            git commit -m "Update Helm image tags to ${{ github.sha }}"
+            git push origin HEAD:main
           fi
