@@ -4,7 +4,7 @@ userService:
 
   image:
     repository: rushi1209/user_service
-    tag: latest
+    tag: 198db446f36ee05776bfc97e58ea00e9fdd9d259
     pullPolicy: Always
 
   containerPort: 3000
@@ -19,7 +19,7 @@ orderService:
 
   image:
     repository: rushi1209/order-service
-    tag: latest
+    tag: 198db446f36ee05776bfc97e58ea00e9fdd9d259
     pullPolicy: Always
 
   containerPort: 3001
