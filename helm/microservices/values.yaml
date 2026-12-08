@@ -1,0 +1,30 @@
+
+userService:
+  replicaCount: 2
+
+  image:
+    repository: rushi1209/user_service
+    tag: latest
+    pullPolicy: Always
+
+  containerPort: 3000
+
+  service:
+    type: ClusterIP
+    port: 80
+    targetPort: 3000
+
+orderService:
+  replicaCount: 2
+
+  image:
+    repository: rushi1209/order-service
+    tag: latest
+    pullPolicy: Always
+
+  containerPort: 3001
+
+  service:
+    type: NodePort
+    port: 80
+    targetPort: 3001

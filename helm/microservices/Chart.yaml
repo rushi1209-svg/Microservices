@@ -1,0 +1,7 @@
+
+apiVersion: v2
+name: microservices
+description: Helm chart for User Service and Order Service
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
