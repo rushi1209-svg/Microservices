@@ -1,170 +1,190 @@
-# POC 02: CI/CD Automation Using GitHub Actions and Argo CD
+# POC 02: CI/CD Automation and GitOps Deployment Using GitHub Actions, Helm and Argo CD
 
-------------------------------------------------------------------------
+Continuation of POC 01: Microservices Deployment Using Docker and Kubernetes (Minikube)
+
+**Project:** Microservices  
+**GitHub Repository:** https://github.com/rushi1209-svg/Microservices.git  
+**Branch:** `main`  
+**Platform:** Windows PowerShell, Docker Desktop, Minikube  
+**Application:** User Service and Order Service
 
 ## 1. Project Overview
 
 ### 1.1 Introduction
 
-This Proof of Concept (POC) demonstrates a CI/CD workflow for the existing microservices application using **GitHub Actions** for Continuous Integration (CI) and **Argo CD** for Continuous Delivery (CD) using the GitOps approach.
+This Proof of Concept continues the microservices application established in POC 01. It adds automated image build and publishing, Helm-based Kubernetes packaging, and GitOps-based continuous delivery.
 
-The application contains two independent microservices:
+GitHub Actions automates image builds and publishing. Docker Hub stores the images. Helm manages Kubernetes Deployments and Services using configurable values. Argo CD monitors the Git repository and reconciles the Minikube cluster with the Helm chart stored in Git.
 
-- **User Service** — built from `User-service/` and published as `rushi1209/user_service`.
-- **Order Service** — built from `Order-service/` and published as `rushi1209/order-service`.
+- User Service: `User-service/`; image repository `rushi1209/user_service`.
+- Order Service: `Order-service/`; image repository `rushi1209/order-service`.
 
-Kubernetes manifests are stored in the `k8s/` directory. Argo CD monitors this directory in the GitHub repository and reconciles the Kubernetes cluster with the desired state declared in Git.
+### 1.2 Project Objectives
 
-### 1.2 Objectives
-
-- Configure a GitHub Actions workflow.
-- Build Docker images for both microservices.
-- Push `latest` and Git commit SHA image tags to Docker Hub.
-- Install Argo CD in the Minikube Kubernetes cluster.
-- Configure Argo CD to access the GitHub repository.
-- Create an Argo CD Application that monitors the `k8s/` directory.
+- Configure GitHub Actions for automated CI.
+- Build and push both microservice images.
+- Push `latest` and full Git commit-SHA tags.
+- Update both image tags in `helm/microservices/values.yaml`.
+- Commit and push Helm changes to `main`.
+- Package both microservices in a Helm chart.
+- Configure Argo CD to monitor `helm/microservices`.
 - Enable automated synchronization, pruning and self-healing.
-- Verify the deployed Kubernetes resources in the Argo CD dashboard.
+- Verify Deployments, Pods, Services, image versions and Argo CD health.
 
-### 1.3 Tools and Technologies
+### 1.3 Technologies Used
 
-  Tool            Purpose                                       
-  --------------  ----------------------------------------------
-  GitHub          Source code and Kubernetes manifest repository
-  GitHub Actions  CI workflow automation                        
-  Docker          Build container images                        
-  Docker Hub      Store and distribute container images         
-  Kubernetes      Container orchestration                       
-  Minikube        Local Kubernetes cluster                      
-  kubectl         Kubernetes command-line interface             
-  Argo CD         GitOps-based continuous delivery              
-  PowerShell      Run commands on Windows                       
+| Technology | Purpose |
+|---|---|
+| Git / GitHub | Source and deployment configuration control |
+| GitHub Actions | CI workflow automation |
+| Docker / Docker Desktop | Container build and runtime |
+| Docker Buildx | Image build capability |
+| Docker Hub | Image registry |
+| Kubernetes | Container orchestration |
+| Minikube | Local Kubernetes cluster |
+| kubectl | Kubernetes CLI |
+| Helm | Kubernetes chart packaging and templating |
+| Argo CD | GitOps continuous delivery |
+| PowerShell | Windows command execution |
 
-------------------------------------------------------------------------
+## 2. Project Architecture
 
-## 2. Project Repository Structure
+### 2.1 Architecture Components
 
-![Project folder structure showing GitHub Actions workflow, Argo CD files, Kubernetes manifests and microservice folders](POC_02_GitHub_Actions_ArgoCD_assets/05-project-folder-structure.png)
+1. Developer and GitHub repository
+2. GitHub Actions workflow
+3. Docker Buildx image builds
+4. Docker Hub repositories and image tags
+5. Helm chart
+6. Argo CD Application
+7. Minikube Kubernetes cluster
+8. User Service and Order Service Deployments, Pods and Services
 
-The screenshots show the following important repository structure:
+### 2.2 Architecture Flow
 
-``` text
+```text
+Developer changes source code
+           |
+           v
+     Git push to main
+           |
+           v
+    GitHub Actions
+       /       \
+      v         v
+ Build User   Build Order
+    image       image
+      |          |
+      v          v
+ Push latest + commit-SHA tags
+           |
+           v
+ Update helm/microservices/values.yaml
+           |
+           v
+ Commit and push Helm values to main
+           |
+           v
+         Argo CD
+  watches main / helm/microservices
+           |
+           v
+       Render Helm
+           |
+           v
+   Automated synchronization
+           |
+           v
+     Minikube Kubernetes
+        /          \
+       v            v
+ User Deployment  Order Deployment
+      Pods             Pods
+       |                |
+ User Service      Order Service
+```
+
+**Important:** Argo CD does not monitor Docker Hub for changed tags. GitHub Actions updates the image tag values in Git. Argo CD detects that Git commit and deploys the newly declared versions.
+
+## 3. Prerequisites
+
+- Windows and PowerShell.
+- Docker Desktop installed and running.
+- Minikube running with Docker as its driver.
+- kubectl configured for Minikube.
+- Git and the Microservices repository.
+- GitHub Actions secrets configured.
+- Docker Hub repositories for both services.
+- Argo CD installed in Minikube.
+- Helm chart committed to Git.
+
+### 3.1 Verify environment
+
+```powershell
+docker version
+minikube status
+kubectl version --client
+kubectl get nodes
+```
+
+The Minikube node should report `Ready`.
+
+### 3.2 Verify repository
+
+```powershell
+Set-Location C:\Users\emplo\OneDrive\Desktop\Microservices
+git branch --show-current
+git status
+```
+
+The active project branch is `main`.
+
+## 4. Project Repository Structure
+
+```text
 Microservices/
 ├── .github/
 │   └── workflows/
 │       └── docker-build-push.yaml
 ├── argocd/
-│   ├── .gitignore
-│   ├── application.yaml
-│   ├── github-repo-secret.yaml
-│   └── update-repo.json
+│   └── application.yaml
+├── helm/
+│   └── microservices/
+│       ├── Chart.yaml
+│       ├── .helmignore
+│       ├── values.yaml
+│       └── templates/
+│           ├── _helpers.tpl
+│           ├── user-deployment.yaml
+│           ├── user-service.yaml
+│           ├── order-deployment.yaml
+│           └── order-service.yaml
 ├── k8s/
-│   ├── order-deployment.yaml
-│   ├── order-service.yaml
 │   ├── user-deployment.yaml
-│   └── user-service.yaml
-├── Order-service/
-│   ├── app.js
-│   ├── Dockerfile
-│   └── package.json
+│   ├── user-service.yaml
+│   ├── order-deployment.yaml
+│   └── order-service.yaml
 ├── User-service/
 │   ├── app.js
 │   ├── Dockerfile
 │   └── package.json
-└── POC/
+└── Order-service/
+    ├── app.js
+    ├── Dockerfile
+    └── package.json
 ```
 
-The screenshots identify the GitHub repository as:
+The `k8s/` directory contains raw Kubernetes manifests from the earlier deployment workflow. The Argo CD Application in this POC monitors `helm/microservices`.
 
-`https://github.com/rushi1209-svg/Microservices.git`
+## 5. GitHub Actions CI Workflow
 
-The workflow file is located at `.github/workflows/docker-build-push.yaml`. The Argo CD Application points to the `k8s` directory, not to the repository root.
+### 5.1 Workflow file
 
-------------------------------------------------------------------------
+Path: `.github/workflows/docker-build-push.yaml`
 
-## 3. CI/CD Architecture and Workflow
+### 5.2 Complete workflow
 
-### 3.1 High-Level Flow
-
-``` text
-Developer
-   |
-   | Push changes to main
-   v
-GitHub Repository
-   |
-   | GitHub Actions workflow trigger
-   v
-GitHub Actions (CI)
-   |
-   +--> Checkout source code
-   |
-   +--> Set up Docker Buildx
-   |
-   +--> Authenticate to Docker Hub
-   |
-   +--> Build User Service image
-   |       |
-   |       +--> Push latest and commit-SHA tags
-   |
-   +--> Build Order Service image
-           |
-           +--> Push latest and commit-SHA tags
-
-Kubernetes manifest changes committed to Git
-   |
-   v
-Argo CD (CD / GitOps)
-   |
-   +--> Monitors repository branch main
-   |
-   +--> Reads manifests from k8s/
-   |
-   +--> Compares Git desired state with cluster state
-   |
-   +--> Automated Sync / Prune / Self-Heal
-   |
-   v
-Minikube Kubernetes Cluster
-   |
-   +--> User Deployment and Service
-   |
-   +--> Order Deployment and Service
-```
-
-### 3.2 CI and CD Responsibilities
-
-**GitHub Actions (CI and GitOps hand-off):**
-
-- Runs when qualifying changes are pushed to `main`, or when manually started.
-- Builds the User Service and Order Service Docker images.
-- Authenticates to Docker Hub using GitHub Actions secrets.
-- Pushes both `latest` and commit-SHA tags.
-- Rewrites the image fields in both Kubernetes Deployment manifests to use the commit-SHA tag.
-- Commits and pushes the updated manifests to the `main` branch using the built-in `GITHUB_TOKEN` permission `contents: write`.
-
-**Argo CD (CD):**
-
-- Watches the Git repository and the `k8s/` path on branch `main`.
-- Reads Kubernetes YAML manifests from Git.
-- Compares the desired state in Git with the live cluster state.
-- Applies changes automatically because automated sync is configured.
-- Removes resources no longer declared in Git when pruning is enabled.
-- Reconciles manual drift when self-healing is enabled.
-
-**Important:** Argo CD does not monitor Docker Hub for new tags. This updated workflow bridges CI and GitOps by changing the Deployment image references in `k8s/` to the exact commit-SHA tags, then committing those manifest changes to Git. Argo CD detects the Git change and deploys the image version declared in the manifests.
-
-------------------------------------------------------------------------
-
-## 4. GitHub Actions Configuration
-
-### 4.1 Workflow File
-
-**File:** `.github/workflows/docker-build-push.yaml`
-
-The workflow shown in the screenshots is:
-
-``` yaml
+```yaml
 name: Build and Push Microservices Images
 
 on:
@@ -175,6 +195,7 @@ on:
       - 'User-service/**'
       - 'Order-service/**'
       - '.github/workflows/docker-build-push.yaml'
+
   workflow_dispatch:
 
 permissions:
@@ -190,6 +211,23 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      - name: Verify Docker Hub Secrets
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$DOCKERHUB_USERNAME" ]; then
+            echo "ERROR: DOCKERHUB_USERNAME is missing"
+            exit 1
+          fi
+
+          if [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "ERROR: DOCKERHUB_TOKEN is missing"
+            exit 1
+          fi
+
+          echo "Docker Hub secrets found."
 
       - name: Login to Docker Hub
         uses: docker/login-action@v3
@@ -215,350 +253,437 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/order-service:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/order-service:${{ github.sha }}
 
-      - name: Update Kubernetes Manifests
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          IMAGE_TAG: ${{ github.sha }}
-        run: |
-          sed -i -E "s|^([[:space:]]*image:[[:space:]]*).*user_service:.*$|\1${DOCKERHUB_USERNAME}/user_service:${IMAGE_TAG}|" k8s/user-deployment.yaml
-          sed -i -E "s|^([[:space:]]*image:[[:space:]]*).*order-service:.*$|\1${DOCKERHUB_USERNAME}/order-service:${IMAGE_TAG}|" k8s/order-deployment.yaml
-
-          echo "Updated Kubernetes image references:"
-          grep "image:" k8s/user-deployment.yaml
-          grep "image:" k8s/order-deployment.yaml
-
-          grep -q "image:.*${DOCKERHUB_USERNAME}/user_service:${IMAGE_TAG}" k8s/user-deployment.yaml
-          grep -q "image:.*${DOCKERHUB_USERNAME}/order-service:${IMAGE_TAG}" k8s/order-deployment.yaml
-
-          git diff --check
-
-      - name: Commit and Push Manifest Changes
+      - name: Update Helm Image Tags
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "Updating Helm values.yaml..."
 
-          git add k8s/user-deployment.yaml k8s/order-deployment.yaml
+          TAG_COUNT=$(grep -c '^    tag:' helm/microservices/values.yaml)
+
+          if [ "$TAG_COUNT" -ne 2 ]; then
+            echo "ERROR: Expected exactly 2 image tag entries"
+            exit 1
+          fi
+
+          sed -i -E "s|^    tag: .*|    tag: ${IMAGE_TAG}|" helm/microservices/values.yaml
+
+          echo "Updated Helm image tags:"
+          grep -n '    tag:' helm/microservices/values.yaml
+
+      - name: Commit and Push Helm Changes
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add helm/microservices/values.yaml
 
           if git diff --cached --quiet; then
-            echo "No Kubernetes manifest changes detected."
+            echo "No Helm changes detected"
           else
-            git commit -m "Update Kubernetes image tags to ${IMAGE_TAG}"
+            git commit -m "Update Helm image tags to ${{ github.sha }}"
             git push origin HEAD:main
           fi
 ```
 
-### 4.2 Workflow Trigger Explanation
+### 5.3 Trigger configuration
 
-  Configuration                               Description                                                      
-  ------------------------------------------  -----------------------------------------------------------------
-  `push`                                      Starts the workflow when a qualifying push occurs.               
-  `branches: main`                            Limits push-triggered runs to the `main` branch.                 
-  `User-service/**`                           Triggers the workflow when files in User Service change.         
-  `Order-service/**`                          Triggers the workflow when files in Order Service change.        
-  `.github/workflows/docker-build-push.yaml`  Triggers the workflow when this workflow file changes.           
-  `workflow_dispatch`                         Allows a user to start the workflow manually from GitHub Actions.
+| Configuration | Explanation |
+|---|---|
+| `push` | Starts on a Git push event. |
+| `branches: main` | Only pushes to `main` are considered. |
+| `User-service/**` | User Service source changes trigger the workflow. |
+| `Order-service/**` | Order Service source changes trigger the workflow. |
+| Workflow YAML path | Workflow-file changes trigger a run. |
+| `workflow_dispatch` | Enables manual execution. |
 
-A push that changes only files outside the listed paths does not match this push path filter. Manual dispatch remains available.
+A push that changes only `helm/`, `k8s/` or `argocd/` does not match the current push path filter.
 
-### 4.3 Job and Steps Explanation
-
-  Workflow instruction             Description                                         
-  -------------------------------  ----------------------------------------------------
-  `jobs`                           Defines the jobs executed by the workflow.          
-  `build-and-push`                 Names the job that builds and publishes the images. 
-  `runs-on: ubuntu-latest`         Runs the job on a GitHub-hosted Ubuntu runner.      
-  `steps`                          Lists the actions and commands executed by the job. 
-  `actions/checkout@v4`            Checks out the repository source code on the runner.
-  `docker/setup-buildx-action@v3`  Sets up Docker Buildx for image building.           
-  `docker/login-action@v3`         Authenticates the runner to Docker Hub.             
-  `docker/build-push-action@v6`    Builds and pushes the specified Docker image.       
-
-### 4.4 Configure GitHub Actions Secrets
-
-![GitHub Actions workflow showing push triggers, path filters, manual dispatch and Docker Hub login](POC_02_GitHub_Actions_ArgoCD_assets/01-github-actions-workflow-trigger-and-login.png)
-
-The workflow reads credentials from GitHub repository secrets. Configure these in the repository:
-
-1. Open the GitHub repository.
-2. Navigate to **Settings**.
-3. Open **Secrets and variables** → **Actions**.
-4. Select **New repository secret**.
-5. Create the following secrets:
-
-  Secret name           Value                                                    
-  --------------------  ---------------------------------------------------------
-  `DOCKERHUB_USERNAME`  Docker Hub username, shown in this project as `rushi1209`
-  `DOCKERHUB_TOKEN`     Docker Hub access token                                  
-
-Use a Docker Hub access token rather than placing a Docker Hub password in the workflow. Never write the actual token in the YAML file, screenshots, POC, or Git repository.
-
-### 4.5 Image Names and Tags
-
-The workflow publishes these image references:
-
-  Microservice   `latest` tag                      Commit-SHA tag                         
-  -------------  --------------------------------  ---------------------------------------
-  User Service   `rushi1209/user_service:latest`   `rushi1209/user_service:${github.sha}` 
-  Order Service  `rushi1209/order-service:latest`  `rushi1209/order-service:${github.sha}`
-
-`${{ github.sha }}` is a GitHub Actions expression that resolves to the commit SHA for the workflow run. It provides an immutable version identifier for the image produced by that run.
-
-### 4.6 Workflow Execution and Verification
-
-![GitHub Actions workflow steps building and pushing User Service and Order Service images](POC_02_GitHub_Actions_ArgoCD_assets/02-github-actions-build-and-push-services.png)
-
-1. Commit and push a change under `User-service/`, `Order-service/`, or the workflow file to `main`.
-2. Open the GitHub repository.
-3. Select the **Actions** tab.
-4. Open the **Build and Push Microservices Images** workflow run.
-5. Review the job steps.
-6. Confirm that both image build-and-push steps complete successfully.
-7. Verify the image tags in the corresponding Docker Hub repositories.
-
-The screenshots show the workflow definition and the build/push steps. They do not show a particular successful workflow run, so success must be confirmed in the Actions run history.
-
-
-### 4.7 Update Kubernetes Deployment Manifests
-
-After both image builds and pushes succeed, the workflow updates the image fields in:
-
-- `k8s/user-deployment.yaml`
-- `k8s/order-deployment.yaml`
-
-The updated image references use `${{ github.sha }}` rather than the mutable `latest` tag. For example:
-
-```yaml
-image: rushi1209/user_service:<full-commit-sha>
-image: rushi1209/order-service:<full-commit-sha>
-```
-
-The actual SHA is supplied by GitHub Actions at runtime. The `sed -E` expressions retain the existing leading whitespace before `image:`. Preserving indentation is essential because YAML uses indentation to represent nesting.
-
-The workflow then prints the image lines, checks that both expected image references were updated, and runs `git diff --check` to detect whitespace errors. If either expected image line is missing, the workflow step fails rather than silently committing unchanged manifests.
-
-### 4.8 Commit and Push the Manifest Changes
-
-The workflow configures a Git identity for `github-actions[bot]`, stages only the two Deployment manifests, and checks whether there are staged changes.
-
-If there are changes, it creates a commit such as:
-
-```text
-Update Kubernetes image tags to <full-commit-sha>
-```
-
-It then pushes the commit to `main` using:
-
-```bash
-git push origin HEAD:main
-```
-
-The workflow declares:
+### 5.4 Workflow permissions
 
 ```yaml
 permissions:
   contents: write
 ```
 
-This grants the workflow's built-in `GITHUB_TOKEN` permission to write repository contents. In GitHub, verify **Settings → Actions → General → Workflow permissions** and ensure the workflow is allowed to have read and write permissions. Repository or organization policy and branch protection rules can still restrict pushes; if direct pushes to `main` are blocked, use a pull-request-based manifest update instead.
+This allows the workflow's `GITHUB_TOKEN` to push the generated Helm values commit, subject to repository settings and branch protection.
 
-### 4.9 Why the Workflow Does Not Run in an Infinite Loop
+### 5.5 GitHub Actions secrets
 
-The push trigger includes only:
+Configure under **GitHub repository → Settings → Secrets and variables → Actions**:
 
-- `User-service/**`
-- `Order-service/**`
-- `.github/workflows/docker-build-push.yaml`
-
-It intentionally does not include `k8s/**`. Therefore, the bot's manifest-only commit does not match the configured path filter.
-
-In addition, pushes made using the repository's `GITHUB_TOKEN` do not normally trigger another workflow run, except for specific events such as `workflow_dispatch` and `repository_dispatch`. The path filter is an additional safeguard against repeated builds.
-
-A manual run started through `workflow_dispatch` is not restricted by the push path filter.
-
-### 4.10 GitHub Actions Workflow Permissions
-
-The `permissions` block is a top-level workflow setting, aligned with `name`, `on`, and `jobs`. It must not be indented under `jobs` or under an individual step.
-
-| Workflow instruction | Description |
+| Secret | Value |
 |---|---|
-| `permissions` | Defines the access granted to the workflow token. |
-| `contents: write` | Allows the workflow token to commit and push repository content, subject to repository policies. |
-| `GITHUB_TOKEN` | Short-lived token automatically provided by GitHub Actions to the workflow. |
-| `github.sha` | Full commit SHA associated with the workflow run; used as the image tag. |
-| `git add` | Stages only the Kubernetes Deployment manifests for the manifest-update commit. |
-| `git diff --cached --quiet` | Checks whether staged manifest changes exist before creating a commit. |
+| `DOCKERHUB_USERNAME` | `rushi1209` |
+| `DOCKERHUB_TOKEN` | Docker Hub access token with push permission |
 
+Never commit or disclose the actual token. Revoke and replace an exposed credential.
 
-------------------------------------------------------------------------
+### 5.6 Workflow steps
 
-## 5. Argo CD Installation on Minikube
+1. Checkout Repository — checks out source code.
+2. Set up Docker Buildx — prepares the image builder.
+3. Verify Docker Hub Secrets — validates required secrets exist.
+4. Login to Docker Hub — authenticates using the secrets.
+5. Build and Push User Service — builds from `./User-service` and pushes two tags.
+6. Build and Push Order Service — builds from `./Order-service` and pushes two tags.
+7. Update Helm Image Tags — checks for exactly two tag entries and replaces them with `github.sha`.
+8. Commit and Push Helm Changes — commits the changed values file and pushes to `main`.
 
-### 5.1 Prerequisites
+### 5.7 Image names and tags
 
-Before installing Argo CD, verify that Docker Desktop and Minikube are running.
+| Service | Latest image | Commit-specific image |
+|---|---|---|
+| User Service | `rushi1209/user_service:latest` | `rushi1209/user_service:<full-git-sha>` |
+| Order Service | `rushi1209/order-service:latest` | `rushi1209/order-service:<full-git-sha>` |
 
-Run in PowerShell:
+The workflow builds both images on every qualifying run, even when only one service folder changes.
 
-``` powershell
-docker version
-minikube status
-kubectl get nodes
+### 5.8 Helm tag update logic
+
+```bash
+TAG_COUNT=$(grep -c '^    tag:' helm/microservices/values.yaml)
+
+if [ "$TAG_COUNT" -ne 2 ]; then
+  echo "ERROR: Expected exactly 2 image tag entries"
+  exit 1
+fi
+
+sed -i -E "s|^    tag: .*|    tag: ${IMAGE_TAG}|" helm/microservices/values.yaml
 ```
 
-The Minikube node should be Ready before proceeding.
+`grep -c` counts matching tag lines. The job expects two. `sed -i` replaces both values in place.
 
-### 5.2 Create the Argo CD Namespace
+### 5.9 Bot commit
 
-``` powershell
+```bash
+git add helm/microservices/values.yaml
+
+if git diff --cached --quiet; then
+  echo "No Helm changes detected"
+else
+  git commit -m "Update Helm image tags to <source-commit-sha>"
+  git push origin HEAD:main
+fi
+```
+
+The workflow stages only the Helm values file. Its push path filter does not include `helm/**`, so a values-only bot commit does not match the source push filter.
+
+## 6. Dockerfiles and Docker Hub
+
+### 6.1 User Service Dockerfile
+
+File: `User-service/Dockerfile`
+
+```dockerfile
+FROM node:18-alpine
+WORKDIR /app
+COPY package*.json ./
+RUN npm install
+COPY . .
+EXPOSE 3000
+CMD ["node", "app.js"]
+```
+
+| Instruction | Description |
+|---|---|
+| `FROM node:18-alpine` | Node.js 18 Alpine base image. |
+| `WORKDIR /app` | Sets container working directory. |
+| `COPY package*.json ./` | Copies package metadata. |
+| `RUN npm install` | Installs dependencies. |
+| `COPY . .` | Copies application source. |
+| `EXPOSE 3000` | Documents User Service port. |
+| `CMD` | Starts `app.js`. |
+
+### 6.2 Order Service Dockerfile
+
+File: `Order-service/Dockerfile`
+
+```dockerfile
+FROM node:18-alpine
+WORKDIR /app
+COPY package*.json ./
+RUN npm install
+COPY . .
+EXPOSE 3001
+CMD ["node", "app.js"]
+```
+
+The Order Service follows the same container build pattern and documents port `3001`.
+
+### 6.3 Verify Docker Hub images
+
+```powershell
+docker pull rushi1209/user_service:latest
+docker pull rushi1209/order-service:latest
+docker images
+```
+
+The repositories are `rushi1209/user_service` and `rushi1209/order-service`.
+
+## 7. Helm Chart Configuration
+
+### 7.1 Helm introduction
+
+Helm packages Kubernetes resource templates and configuration values. The chart in this project contains the Deployments and Services for both microservices.
+
+### 7.2 Chart structure
+
+```text
+helm/microservices/
+├── Chart.yaml
+├── .helmignore
+├── values.yaml
+└── templates/
+    ├── _helpers.tpl
+    ├── user-deployment.yaml
+    ├── user-service.yaml
+    ├── order-deployment.yaml
+    └── order-service.yaml
+```
+
+### 7.3 Chart.yaml
+
+`Chart.yaml` contains chart metadata. The following is a representative metadata manifest; preserve the version and appVersion values already committed in the project if they differ.
+
+```yaml
+apiVersion: v2
+name: microservices
+description: Helm chart for User Service and Order Service
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+```
+
+- `apiVersion`: Helm chart API version.
+- `name`: chart name.
+- `description`: chart purpose.
+- `type`: application chart.
+- `version`: Helm chart package version.
+- `appVersion`: application metadata; it is not the image tag updated by the workflow.
+
+### 7.4 values.yaml
+
+File: `helm/microservices/values.yaml`
+
+The current structure is shown below. The tag values are placeholders in this document; the actual repository contains the full SHA written by GitHub Actions.
+
+```yaml
+userService:
+  replicaCount: 2
+  image:
+    repository: rushi1209/user_service
+    tag: <full-commit-sha-written-by-workflow>
+    pullPolicy: Always
+  containerPort: 3000
+  service:
+    type: ClusterIP
+    port: 80
+    targetPort: 3000
+
+orderService:
+  replicaCount: 2
+  image:
+    repository: rushi1209/order-service
+    tag: <full-commit-sha-written-by-workflow>
+    pullPolicy: Always
+  containerPort: 3001
+  service:
+    type: NodePort
+    port: 80
+    targetPort: 3001
+```
+
+| Field | User Service | Order Service | Purpose |
+|---|---|---|---|
+| `replicaCount` | 2 | 2 | Desired Pod replicas. |
+| `image.repository` | `rushi1209/user_service` | `rushi1209/order-service` | Docker Hub repository. |
+| `image.tag` | Full SHA | Full SHA | Image version. |
+| `image.pullPolicy` | Always | Always | Registry check when starting containers. |
+| `containerPort` | 3000 | 3001 | Application container port. |
+| `service.type` | ClusterIP | NodePort | Service exposure type. |
+| `service.port` | 80 | 80 | Service port. |
+| `service.targetPort` | 3000 | 3001 | Container destination port. |
+
+### 7.5 User Service Deployment template
+
+File: `templates/user-deployment.yaml`
+
+The following is a template reference showing the value bindings required by the chart:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-service
+spec:
+  replicas: {{ .Values.userService.replicaCount }}
+  selector:
+    matchLabels:
+      app: user-service
+  template:
+    metadata:
+      labels:
+        app: user-service
+    spec:
+      containers:
+        - name: user-service
+          image: "{{ .Values.userService.image.repository }}:{{ .Values.userService.image.tag }}"
+          imagePullPolicy: {{ .Values.userService.image.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.userService.containerPort }}
+```
+
+The Deployment reads the replica count, image repository, image tag, pull policy and container port from `values.yaml`. The selector and Pod template labels must match.
+
+### 7.6 User Service Service template
+
+File: `templates/user-service.yaml`
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-service
+spec:
+  type: {{ .Values.userService.service.type }}
+  selector:
+    app: user-service
+  ports:
+    - protocol: TCP
+      port: {{ .Values.userService.service.port }}
+      targetPort: {{ .Values.userService.service.targetPort }}
+```
+
+This Service selects User Service Pods, exposes port 80 inside the cluster and forwards traffic to container port 3000. Its configured type is ClusterIP.
+
+### 7.7 Order Service Deployment template
+
+File: `templates/order-deployment.yaml`
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-service
+spec:
+  replicas: {{ .Values.orderService.replicaCount }}
+  selector:
+    matchLabels:
+      app: order-service
+  template:
+    metadata:
+      labels:
+        app: order-service
+    spec:
+      containers:
+        - name: order-service
+          image: "{{ .Values.orderService.image.repository }}:{{ .Values.orderService.image.tag }}"
+          imagePullPolicy: {{ .Values.orderService.image.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.orderService.containerPort }}
+```
+
+This Deployment reads the Order Service settings from the `orderService` section of `values.yaml`. The application container port is 3001.
+
+### 7.8 Order Service Service template
+
+File: `templates/order-service.yaml`
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-service
+spec:
+  type: {{ .Values.orderService.service.type }}
+  selector:
+    app: order-service
+  ports:
+    - protocol: TCP
+      port: {{ .Values.orderService.service.port }}
+      targetPort: {{ .Values.orderService.service.targetPort }}
+```
+
+This Service selects Order Service Pods, exposes port 80 and forwards traffic to container port 3001. Its configured type is NodePort.
+
+### 7.9 `_helpers.tpl`
+
+This file contains reusable Helm helper definitions for consistent resource names and labels. Retain the definitions committed in the project. Templates can use helpers with Helm's `include` function.
+
+### 7.10 Validate and render Helm chart
+
+The local `helm.exe` was blocked by Windows Application Control. Helm was run using Docker instead:
+
+```powershell
+docker run --rm -v "${PWD}:/apps" -w /apps alpine/helm:latest lint helm/microservices
+
+docker run --rm -v "${PWD}:/apps" -w /apps alpine/helm:latest template microservices helm/microservices
+```
+
+`helm lint` checks chart validity. `helm template` renders Kubernetes resources locally without installing them.
+
+## 8. Argo CD Installation
+
+### 8.1 Create namespace
+
+```powershell
 kubectl create namespace argocd
 ```
 
-If the namespace already exists, Kubernetes may report that it already exists; continue with the installation.
+### 8.2 Install Argo CD
 
-### 5.3 Install Argo CD
-
-Apply the official Argo CD installation manifest:
-
-``` powershell
+```powershell
 kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
 ```
 
-This installs the Argo CD components into the `argocd` namespace. The dashboard screenshot supplied for this POC displays Argo CD version `v3.6.4`.
+### 8.3 Verify components
 
-### 5.4 Verify Argo CD Pods and Services
-
-``` powershell
+```powershell
 kubectl get pods -n argocd
 kubectl get services -n argocd
 ```
 
-Wait for the Argo CD pods to become Ready. If a pod is still starting, inspect it:
+Wait for required Pods to become Ready.
 
-``` powershell
-kubectl describe pod <pod-name> -n argocd
-```
+### 8.4 Access dashboard
 
-### 5.5 Access the Argo CD Dashboard
-
-For a local Minikube setup, use port forwarding:
-
-``` powershell
+```powershell
 kubectl port-forward svc/argocd-server -n argocd 8080:443
 ```
 
-Keep this PowerShell window open and browse to:
+Keep the command running and open `https://localhost:8080`.
 
-`https://localhost:8080`
+### 8.5 Retrieve initial admin password
 
-The browser may display a certificate warning because the local Argo CD endpoint uses a self-signed certificate. Only proceed if this is the local cluster you intentionally configured.
-
-### 5.6 Retrieve the Initial Admin Password
-
-In a second PowerShell window, run:
-
-``` powershell
+```powershell
 $secret = kubectl get secret argocd-initial-admin-secret -n argocd -o jsonpath="{.data.password}"
 [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($secret))
 ```
 
-Log in with:
+Username: `admin`. Change the initial password after login. Do not store it in Git.
 
-- Username: `admin`
-- Password: the value returned by the command above
+## 9. Argo CD Application Configuration
 
-Change the initial admin password after first login. Do not save the initial password in Git or include it in screenshots or documentation.
+### 9.1 Application settings
 
-------------------------------------------------------------------------
+| Setting | Value |
+|---|---|
+| Application | `microservices-demo` |
+| Namespace | `argocd` |
+| Project | `default` |
+| Repository | `https://github.com/rushi1209-svg/Microservices.git` |
+| Target revision | `main` |
+| Source path | `helm/microservices` |
+| Destination server | `https://kubernetes.default.svc` |
+| Destination namespace | `default` |
+| Source type | Helm |
 
-## 6. Configure Argo CD Access to the GitHub Repository
+### 9.2 Application manifest
 
-### 6.1 Repository Details
+File: `argocd/application.yaml`
 
-The screenshots show the repository configuration:
-
-  Setting                   Value                                               
-  ------------------------  ----------------------------------------------------
-  Repository URL            `https://github.com/rushi1209-svg/Microservices.git`
-  Branch / target revision  `main`                                              
-  Argo CD namespace         `argocd`                                            
-  Repository secret name    `microservices-repo`                                
-  Secret type label         `argocd.argoproj.io/secret-type: repository`        
-  Repository type           `git`                                               
-  Username shown            `rushi1209-svg`                                     
-
-The screenshot shows the `stringData` section beginning with the repository type, URL and username. It does not show the complete password value. Do not copy any credential into this POC.
-
-### 6.2 Public and Private Repository Access
-
-If the repository is public, Argo CD can generally access it without repository credentials.
-
-If the repository is private, create a GitHub Personal Access Token (PAT) with the minimum repository access required to read its contents. Store it as a Kubernetes Secret in the `argocd` namespace. Do not commit a real token to Git.
-
-### 6.3 Create a Repository Secret for a Private Repository
-
-One option is to create the secret through PowerShell without putting the token in a YAML file:
-
-``` powershell
-$githubUser = "rushi1209-svg"
-$githubToken = Read-Host "Enter GitHub token" -AsSecureString
-$tokenPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($githubToken)
-try {
-    $plainToken = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenPtr)
-    kubectl create secret generic microservices-repo -n argocd `
-      --from-literal=type=git `
-      --from-literal=url=https://github.com/rushi1209-svg/Microservices.git `
-      --from-literal=username=$githubUser `
-      --from-literal=password=$plainToken
-    kubectl label secret microservices-repo -n argocd `
-      argocd.argoproj.io/secret-type=repository --overwrite
-}
-finally {
-    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenPtr)
-    Remove-Variable plainToken -ErrorAction SilentlyContinue
-    Remove-Variable githubToken -ErrorAction SilentlyContinue
-}
-```
-
-This command creates a repository credential secret in the cluster. Treat the token as sensitive even when entered interactively. If the secret already exists, update it deliberately rather than creating duplicate credentials.
-
-### 6.4 Example Repository Secret YAML (Template Only)
-
-![Argo CD GitHub repository Secret example](POC_02_GitHub_Actions_ArgoCD_assets/04-argocd-github-repository-secret-example.png)
-
-The screenshot shows a repository Secret with `stringData`. The following is a template only; replace the placeholder locally and do not commit a real credential:
-
-``` yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: microservices-repo
-  namespace: argocd
-  labels:
-    argocd.argoproj.io/secret-type: repository
-stringData:
-  type: git
-  url: https://github.com/rushi1209-svg/Microservices.git
-  username: <github-username>
-  password: <github-personal-access-token>
-```
-
-For safer handling, prefer creating the secret interactively as shown above or use an approved secret-management solution. Ensure `github-repo-secret.yaml` is excluded from Git if it contains credentials. A `.gitignore` rule does not remove a file that was already committed; remove it from tracking and rotate any credential that was exposed.
-
-------------------------------------------------------------------------
-
-## 7. Argo CD Application Manifest
-
-### 7.1 Application Configuration
-
-![Argo CD Application manifest showing repository URL, main branch, k8s path and automated sync settings](POC_02_GitHub_Actions_ArgoCD_assets/03-argocd-application-manifest.png)
-
-**File:** `argocd/application.yaml`
-
-The Application manifest shown in the screenshot is:
-
-``` yaml
+```yaml
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -569,7 +694,7 @@ spec:
   source:
     repoURL: https://github.com/rushi1209-svg/Microservices.git
     targetRevision: main
-    path: k8s
+    path: helm/microservices
   destination:
     server: https://kubernetes.default.svc
     namespace: default
@@ -579,396 +704,303 @@ spec:
       selfHeal: true
 ```
 
-### 7.2 Detailed Explanation
+| Field | Description |
+|---|---|
+| `apiVersion` | Argo CD Application API version. |
+| `kind` | Declares an Application resource. |
+| `metadata.name` | Application name. |
+| `metadata.namespace` | Namespace containing the Application object. |
+| `spec.project` | Argo CD project. |
+| `source.repoURL` | Git repository. |
+| `source.targetRevision` | Branch to monitor. |
+| `source.path` | Helm chart path. |
+| `destination.server` | Kubernetes API server. |
+| `destination.namespace` | Namespace receiving chart resources. |
+| `automated.prune` | Deletes managed resources removed from desired chart output. |
+| `automated.selfHeal` | Reconciles supported live drift back to Git desired state. |
 
-  Manifest instruction                Description                                                                      
-  ----------------------------------  ---------------------------------------------------------------------------------
-  `apiVersion: argoproj.io/v1alpha1`  Specifies the Argo CD Application API version.                                   
-  `kind: Application`                 Defines an Argo CD Application resource.                                         
-  `metadata.name`                     Names the Application `microservices-demo`.                                      
-  `metadata.namespace`                Creates the Application in the `argocd` namespace.                               
-  `spec.project: default`             Associates the Application with the default Argo CD project.                     
-  `source.repoURL`                    Specifies the GitHub repository containing the Kubernetes manifests.             
-  `source.targetRevision: main`       Specifies the Git branch Argo CD monitors.                                       
-  `source.path: k8s`                  Specifies the directory containing the Kubernetes manifest files.                
-  `destination.server`                Targets the Kubernetes cluster in which Argo CD is running.                      
-  `destination.namespace: default`    Deploys the application resources into the `default` namespace.                  
-  `syncPolicy.automated`              Enables automated synchronization.                                               
-  `prune: true`                       Removes managed resources that are no longer present in the desired Git state.   
-  `selfHeal: true`                    Reconciles supported live-cluster changes back to the Git-declared desired state.
+Apply and inspect:
 
-### 7.3 Why the `path: k8s` Setting Matters
-
-The repository root contains the `k8s/` folder. The four Kubernetes manifests are inside that folder:
-
-- `user-deployment.yaml`
-- `user-service.yaml`
-- `order-deployment.yaml`
-- `order-service.yaml`
-
-Therefore, the Argo CD Application must use `path: k8s`. Setting the path to a folder that does not exist in the repository causes manifest generation to fail.
-
-### 7.4 Apply the Application Manifest
-
-From the project root, run:
-
-``` powershell
+```powershell
 kubectl apply -f .\argocd\application.yaml
-```
-
-Check the Application:
-
-``` powershell
-kubectl get applications -n argocd
+kubectl get application microservices-demo -n argocd
 kubectl describe application microservices-demo -n argocd
 ```
 
-------------------------------------------------------------------------
+The source path must be `helm/microservices`.
 
-## 8. Deploy and Reconcile the Microservices
+## 10. Argo CD Synchronization and GitOps
 
-### 8.1 Kubernetes Manifests
+### 10.1 Synchronization
 
-The Application reads the Kubernetes manifests from `k8s/`. The repository layout shown in the screenshot contains two Deployment manifests and two Service manifests:
+Argo CD compares the desired configuration rendered from Git with the live Kubernetes resources and applies the required changes.
 
-``` text
-k8s/
-├── order-deployment.yaml
-├── order-service.yaml
-├── user-deployment.yaml
-└── user-service.yaml
-```
+### 10.2 Automated sync
 
-The image references previously configured for the two services are:
+Automated sync allows Argo CD to apply detected Git changes without requiring a manual click in the dashboard.
 
-- `rushi1209/user_service:latest`
-- `rushi1209/order-service:latest`
+### 10.3 Pruning
 
-The Deployment manifests use `imagePullPolicy: Always`. Ensure the referenced images and tags exist in Docker Hub and are accessible to the cluster.
+`prune: true` allows Argo CD to delete managed resources that are no longer part of the desired rendered configuration.
 
-### 8.2 Initial Deployment
+### 10.4 Self-healing
 
-Once the Argo CD Application is created, Argo CD reads the manifests from Git. With automated sync enabled, it applies the desired resources to the destination cluster and namespace.
+`selfHeal: true` allows Argo CD to correct supported live changes that differ from Git.
 
-Verify from PowerShell:
+### 10.5 Sync and health status
 
-``` powershell
-kubectl get deployments -n default
-kubectl get pods -n default
-kubectl get services -n default
-```
+| Status | Meaning |
+|---|---|
+| Synced | Live managed resources match desired Git configuration. |
+| OutOfSync | A difference exists between desired and live state. |
+| Healthy | Argo CD considers the resources healthy. |
+| Progressing | Resources are still moving toward expected state. |
+| Degraded | A resource is not meeting its health expectations. |
 
-### 8.3 How a Code Change Moves Through the Pipeline
+Synced and Healthy are separate indicators. Verify both the Application and Pods.
 
-1. A developer changes User Service or Order Service source code.
-2. The change is committed and pushed to `main`.
-3. GitHub Actions starts because the changed path matches the workflow trigger.
-4. The workflow builds the changed microservice image(s) as defined by the workflow.
-5. The workflow pushes `latest` and commit-SHA image tags to Docker Hub.
-6. The Kubernetes Deployment image reference in Git must be updated if the cluster should use the new image version.
-7. Argo CD detects the Git change in the `k8s/` directory.
-8. Argo CD synchronizes the Kubernetes resources.
-9. Kubernetes performs the rollout and starts Pods using the image reference in the Deployment manifest.
+### 10.6 Manual Synchronization dialog
 
-**Important distinction:** Argo CD watches the Git repository and the `k8s/` path; it does not watch Docker Hub tags. The updated workflow makes a Git commit after pushing the images. That commit changes the two Deployment image references to the new SHA tags. This Git change is what Argo CD detects and synchronizes.
+The dashboard provides a Synchronize action and options such as Prune, Dry Run, Apply Only, Force, Skip Schema Validation, Auto-Create Namespace, Apply Out of Sync Only, Respect Ignore Differences, Server-Side Apply and Prune Last. Normal synchronization is generally appropriate for this project. Avoid advanced options unless required.
 
-------------------------------------------------------------------------
+The observed dashboard displayed foreground as the prune propagation policy and `PRUNE: true`, consistent with the Application policy.
 
-## 9. Automated Sync, Prune and Self-Heal
+## 11. End-to-End CI/CD Deployment Procedure
 
-### 9.1 Automated Sync
-
-With automated sync enabled, Argo CD can apply changes found in the Git repository without requiring a manual Sync action in the dashboard.
-
-### 9.2 Prune
-
-With `prune: true`, Argo CD can delete resources that it manages when those resources are removed from the desired manifests in Git.
-
-### 9.3 Self-Heal
-
-With `selfHeal: true`, Argo CD attempts to restore the live cluster to the desired configuration in Git when managed resources are changed directly in the cluster.
-
-These settings make Git the source of truth for the resources managed by this Application. Exercise care when removing manifests because pruning can delete their corresponding cluster resources.
-
-------------------------------------------------------------------------
-
-## 10. Argo CD Dashboard Verification
-
-### 10.1 Dashboard Resources
-
-The supplied dashboard screenshot shows Argo CD version `v3.6.4` and the Resources view. It displays these four resources in the `default` namespace:
-
-  Resource kind  Resource name    Health   Sync  
-  -------------  ---------------  -------  ------
-  Service        `order-service`  Healthy  Synced
-  Deployment     `order-service`  Healthy  Synced
-  Service        `user-service`   Healthy  Synced
-  Deployment     `user-service`   Healthy  Synced
-
-The screenshot therefore provides evidence that both microservices' Deployments and Services were reported as **Healthy** and **Synced** at the time the screenshot was captured.
-
-![Argo CD dashboard showing Order Service and User Service resources as Healthy and Synced](POC_02_GitHub_Actions_ArgoCD_assets/06-argocd-dashboard-resources-healthy-synced.png)
-
-### 10.2 Verify from the Kubernetes CLI
-
-``` powershell
-kubectl get applications -n argocd
-kubectl get deployments -n default
-kubectl get pods -n default
-kubectl get services -n default
-```
-
-For more detailed Application status:
-
-``` powershell
-kubectl describe application microservices-demo -n argocd
-```
-
-For Pod troubleshooting:
-
-``` powershell
-kubectl describe pod <pod-name> -n default
-kubectl logs <pod-name> -n default
-```
-
-Expected outcome: the Application should report `Synced` and `Healthy` when the Git desired state has been applied and the managed resources are healthy. Actual status must be confirmed in the running cluster.
-
-------------------------------------------------------------------------
-
-## 11. Troubleshooting
-
-### 11.1 GitHub Actions Does Not Start
-
-Check:
-
-- The push was made to the `main` branch.
-- At least one changed file matches the configured `paths`.
-- The workflow file is under `.github/workflows/`.
-- Manual execution is available through `workflow_dispatch`.
-
-### 11.2 Docker Hub Authentication Fails
-
-Check that the repository secrets are spelled exactly:
-
-- `DOCKERHUB_USERNAME`
-- `DOCKERHUB_TOKEN`
-
-Confirm that the token is valid and has permission to push to the two Docker Hub repositories. Do not print or paste the token into logs or chat.
-
-### 11.3 Docker Image Is Not Found
-
-Verify the exact repository and tag in Docker Hub. From PowerShell:
-
-``` powershell
-docker pull rushi1209/user_service:latest
-docker pull rushi1209/order-service:latest
-```
-
-A repository existing in Docker Hub does not guarantee that a particular tag has been pushed. Check the Tags page or pull the exact tag.
-
-### 11.4 Argo CD Application Shows `ComparisonError`
-
-Inspect the Application:
-
-``` powershell
-kubectl describe application microservices-demo -n argocd
-```
-
-Confirm:
-
-- Repository URL is correct.
-- Branch is `main`.
-- Path is `k8s`.
-- The Kubernetes YAML files exist in that folder.
-- Argo CD can access the repository.
-
-### 11.5 Application Is Synced but Workload Is Not Healthy
-
-Check the Kubernetes resources:
-
-``` powershell
-kubectl get pods -n default
-kubectl describe pod <pod-name> -n default
-kubectl logs <pod-name> -n default
-```
-
-If the Pod reports an image-pull problem, verify the image name, repository, tag, registry visibility and image pull credentials if the repository is private.
-
-### 11.6 Port-Forward Stops Working
-
-Keep the port-forward command running in its PowerShell window:
-
-``` powershell
-kubectl port-forward svc/argocd-server -n argocd 8080:443
-```
-
-If the terminal is closed or the process stops, run the command again.
-
-------------------------------------------------------------------------
-
-## 12. Useful Verification Commands
-
-``` powershell
-# Check Minikube
-minikube status
-kubectl get nodes
-
-# Check Argo CD components
-kubectl get pods -n argocd
-kubectl get services -n argocd
-
-# Check Argo CD Application
-kubectl get applications -n argocd
-kubectl describe application microservices-demo -n argocd
-
-# Check application resources
-kubectl get deployments -n default
-kubectl get pods -n default
-kubectl get services -n default
-
-# Open the Argo CD dashboard through port forwarding
-kubectl port-forward svc/argocd-server -n argocd 8080:443
-```
-
-------------------------------------------------------------------------
-
-## 13. Security Considerations
-
-- Store Docker Hub credentials in GitHub Actions repository secrets.
-- Do not commit Docker Hub tokens, GitHub PATs, passwords or Kubernetes Secret values.
-- Use a GitHub PAT with the minimum repository permissions needed by Argo CD.
-- Keep private repository credentials in the `argocd` namespace.
-- Rotate any credential that has been committed or exposed.
-- Change the initial Argo CD admin password after first login.
-- Restrict access to the Argo CD dashboard and Kubernetes cluster.
-
-------------------------------------------------------------------------
-
-## 14. Expected Outcomes
-
-After completing this POC:
-
-1. GitHub Actions is configured to run on qualifying pushes to `main` or manual dispatch.
-2. The workflow checks out the repository and sets up Docker Buildx.
-3. The workflow authenticates to Docker Hub using GitHub Actions secrets.
-4. User Service and Order Service images are built and pushed with `latest` and commit-SHA tags.
-5. Argo CD is installed in the Minikube cluster in the `argocd` namespace.
-6. The Argo CD dashboard is accessible through local port forwarding.
-7. Argo CD is configured to monitor the GitHub repository, branch `main`, and path `k8s`.
-8. The `microservices-demo` Application targets the in-cluster Kubernetes API and the `default` namespace.
-9. Automated sync, prune and self-heal are enabled.
-10. The supplied dashboard screenshot shows both Deployments and both Services as Healthy and Synced.
-
-------------------------------------------------------------------------
-
-## 15. Conclusion
-
-This POC demonstrates a CI/CD implementation using GitHub Actions, Docker Hub, Kubernetes, Minikube and Argo CD.
-
-GitHub Actions performs the CI portion by building and publishing the User Service and Order Service images. Argo CD performs the GitOps-based CD portion by monitoring the Kubernetes manifests stored in the `k8s/` directory and reconciling the cluster with the desired state in Git.
-
-The Argo CD Application named `microservices-demo` monitors the `main` branch and uses automated synchronization, pruning and self-healing. The supplied dashboard screenshot records the Order Service and User Service Deployments and Services as Healthy and Synced.
-
-The updated workflow publishes image tags, updates the Kubernetes Deployment manifests to the exact SHA tags, and commits those changes to Git. Argo CD detects the manifest commit and reconciles the Minikube cluster. This keeps Git as the source of truth for the desired deployment state.
-
-
-------------------------------------------------------------------------
-
-## 16. End-to-End CI/CD Deployment Procedure
-
-### 16.1 One-Time Configuration
-
-1. Confirm the GitHub repository contains the `User-service/`, `Order-service/`, `k8s/`, `argocd/`, and `.github/workflows/` directories.
-2. Confirm that the Argo CD Application `microservices-demo` uses repository `https://github.com/rushi1209-svg/Microservices.git`, branch `main`, and path `k8s`.
-3. Confirm the Application has automated sync, prune and self-heal enabled.
-4. Add `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` as GitHub Actions repository secrets.
-5. Ensure the workflow token has repository contents write permission.
-6. Confirm both Docker Hub repositories exist and the workflow token can push to them.
-
-### 16.2 Trigger a Deployment
-
-From PowerShell, make a source-code change under `User-service/` or `Order-service/`, then commit and push it:
+### 11.1 Make a source change and push
 
 ```powershell
 git status
 git add .
-git commit -m "Update microservice application"
+git commit -m "Change for test purpose"
 git push origin main
 ```
 
-If Git rejects the push because the remote contains commits that are not local, synchronize first. Use `git pull --rebase origin main`, resolve any reported conflicts carefully, and then push.
+The recent test change was made in `Order-service/app.js`. The project branch is `main`.
 
-### 16.3 Follow the GitHub Actions Run
+### 11.2 Verify GitHub Actions
 
-1. Open the GitHub repository and select **Actions**.
-2. Open the **Build and Push Microservices Images** run.
-3. Confirm checkout, Buildx setup and Docker Hub login succeed.
-4. Confirm both image build-and-push steps succeed.
-5. Confirm **Update Kubernetes Manifests** prints the two new SHA image references.
-6. Confirm **Commit and Push Manifest Changes** creates and pushes the manifest commit.
+1. Open GitHub → Actions.
+2. Select Build and Push Microservices Images.
+3. Open the run for the source commit.
+4. Verify secret validation and Docker login.
+5. Verify both image builds and pushes.
+6. Verify the Helm tag update step.
+7. Verify the bot commit and push step.
 
-### 16.4 Verify the Git Manifest Commit
-
-Open the repository's `k8s/user-deployment.yaml` and `k8s/order-deployment.yaml` files on branch `main`. Confirm each image uses the commit-SHA tag produced by the workflow. The image line must remain indented under its container definition.
-
-### 16.5 Verify Argo CD Reconciliation
-
-Open the Argo CD dashboard and select the `microservices-demo` Application. Wait for it to detect the new revision and complete synchronization. Confirm the Application is `Synced` and `Healthy`.
-
-From PowerShell, verify the live resources:
+### 11.3 Fetch bot commit
 
 ```powershell
-kubectl get applications -n argocd
+git fetch origin
+git log --oneline -5 origin/main
+git pull --ff-only origin main
+```
+
+### 11.4 Verify Helm tags
+
+```powershell
+Get-Content .\helm\microservices\values.yaml
+Select-String -Path .\helm\microservices\values.yaml -Pattern 'repository:|tag:'
+```
+
+Both tags should contain the full SHA used by the workflow.
+
+### 11.5 Verify Argo CD
+
+```powershell
+kubectl get application microservices-demo -n argocd
+kubectl describe application microservices-demo -n argocd
+```
+
+Confirm the repository, branch, Helm path, destination, sync status and health status.
+
+### 11.6 Verify Kubernetes
+
+```powershell
 kubectl get deployments -n default
 kubectl get pods -n default
 kubectl get services -n default
+
+kubectl get deployments -n default -o custom-columns="NAME:.metadata.name,READY:.status.readyReplicas,IMAGE:.spec.template.spec.containers[0].image"
 ```
 
-To confirm the image used by a Deployment:
+Expected image references:
 
-```powershell
-kubectl get deployment user-service -n default -o jsonpath="{.spec.template.spec.containers[*].image}"
-kubectl get deployment order-service -n default -o jsonpath="{.spec.template.spec.containers[*].image}"
-```
+- `rushi1209/user_service:<full-commit-sha>`
+- `rushi1209/order-service:<full-commit-sha>`
 
-The exact Deployment names must match the names in the supplied Kubernetes manifests.
+The configured replica count is two per service. Verify actual ready replicas in Kubernetes.
 
-### 16.6 Expected Deployment Sequence
+## 12. Verification and Observed Project Results
 
-The complete sequence is:
+### 12.1 Successful Git push
+
+The recent Order Service test commit was `ecaddcf`, with commit message `Change for test purpose`. The push to main succeeded:
 
 ```text
-Source code push to main
-        |
-        v
-GitHub Actions starts
-        |
-        v
-Build and push User Service image
-        |
-        v
-Build and push Order Service image
-        |
-        v
-Update both Kubernetes Deployment image tags
-        |
-        v
-Commit and push k8s manifest changes
-        |
-        v
-Argo CD detects the new Git revision
-        |
-        v
-Argo CD automated sync
-        |
-        v
-Kubernetes Deployment rollout
-        |
-        v
-New Pods run the commit-SHA images
+fb3c9f1..ecaddcf  main -> main
 ```
 
-**Important operational note:** GitHub Actions can complete successfully while Argo CD or Kubernetes still reports a deployment problem. CI success confirms that the images and manifest commit were produced. CD success must be verified separately in Argo CD and Kubernetes. A Pod can remain unhealthy if an image is unavailable, the tag is incorrect, or the application fails at runtime.
+### 12.2 Argo CD dashboard observation
 
-**End of updated POC 02**
+The supplied dashboard screenshot showed the Application as Healthy and Synced, with auto sync enabled. It displayed revision `main (cf51d85)` and a bot commit comment beginning `Update Helm image tags to ecaddcf`. The bot commit revision differs from the source commit SHA used as the image tag.
 
+### 12.3 Previously verified Deployment output
+
+A previous verification showed:
+
+```text
+NAME            READY   IMAGE
+order-service   2       rushi1209/order-service:9b459226e7ae51901d2f0a37972c3466c5b82938
+user-service    2       rushi1209/user_service:9b459226e7ae51901d2f0a37972c3466c5b82938
+```
+
+This is evidence of an earlier successful deployment, not proof that the later `ecaddcf` image is currently running. Re-run the deployment image command after the latest workflow run.
+
+### 12.4 Evidence to capture
+
+- Git commit and successful push.
+- Successful GitHub Actions run.
+- Docker Hub tags for both services.
+- Updated Helm values file.
+- Argo CD Application details.
+- Argo CD Synced and Healthy status.
+- Deployment image and ready replica output.
+- Running and Ready Pods.
+
+## 13. Troubleshooting
+
+### 13.1 Workflow does not start
+
+Verify the push targets `main` and the changed path matches `User-service/**`, `Order-service/**` or the workflow YAML. Changes only to Helm, k8s or argocd paths do not match the current push filter. Use `workflow_dispatch` for a manual run.
+
+### 13.2 Docker Hub authentication failure
+
+Check the two repository secrets and token permissions. Never print secret values.
+
+### 13.3 Image push failure
+
+Check repository spelling, ownership and token write permission. `user_service` uses an underscore; `order-service` uses a hyphen.
+
+### 13.4 Helm tag update failure
+
+The workflow expects exactly two tag lines at four spaces of indentation.
+
+```powershell
+Get-Content .\helm\microservices\values.yaml
+```
+
+### 13.5 Bot push failure
+
+Check `contents: write`, repository Actions permissions and branch protection rules.
+
+### 13.6 Argo CD cannot load chart
+
+```powershell
+kubectl describe application microservices-demo -n argocd
+```
+
+Confirm repository URL, branch, `helm/microservices` path and chart files. Run `helm lint` and `helm template`.
+
+### 13.7 ImagePullBackOff
+
+```powershell
+kubectl describe pod <pod-name> -n default
+kubectl logs <pod-name> -n default
+```
+
+Check image repository, tag, Docker Hub visibility and pull credentials.
+
+### 13.8 Helm executable blocked
+
+Use Helm through Docker rather than bypassing Windows Application Control:
+
+```powershell
+docker run --rm -v "${PWD}:/apps" -w /apps alpine/helm:latest lint helm/microservices
+docker run --rm -v "${PWD}:/apps" -w /apps alpine/helm:latest template microservices helm/microservices
+```
+
+### 13.9 Argo CD dashboard unavailable
+
+```powershell
+kubectl port-forward svc/argocd-server -n argocd 8080:443
+```
+
+Keep the command running and open `https://localhost:8080`.
+
+## 14. Security Considerations
+
+- Store Docker Hub credentials only in GitHub Actions secrets.
+- Never commit tokens, passwords or Kubernetes Secret values.
+- Use least-privilege access tokens.
+- Revoke and replace exposed credentials.
+- Keep private repository credentials in the Argo CD namespace or an approved secret manager.
+- Change the initial Argo CD admin password.
+- Do not include credentials in screenshots.
+- Review prune effects before removing Helm templates.
+- Use commit-SHA image tags for traceability.
+
+## 15. Useful PowerShell Command Reference
+
+```powershell
+# Git
+git status
+git branch --show-current
+git log --oneline -5
+git add .
+git commit -m "Update microservice"
+git push origin main
+git fetch origin
+git pull --ff-only origin main
+
+# Helm values
+Get-Content .\helm\microservices\values.yaml
+Select-String -Path .\helm\microservices\values.yaml -Pattern 'repository:|tag:'
+
+# Helm through Docker
+docker run --rm -v "${PWD}:/apps" -w /apps alpine/helm:latest lint helm/microservices
+docker run --rm -v "${PWD}:/apps" -w /apps alpine/helm:latest template microservices helm/microservices
+
+# Kubernetes
+minikube status
+kubectl get nodes
+kubectl get deployments -n default
+kubectl get pods -n default
+kubectl get services -n default
+kubectl get deployments -n default -o custom-columns="NAME:.metadata.name,READY:.status.readyReplicas,IMAGE:.spec.template.spec.containers[0].image"
+
+# Argo CD
+kubectl get pods -n argocd
+kubectl get services -n argocd
+kubectl get application microservices-demo -n argocd
+kubectl describe application microservices-demo -n argocd
+kubectl port-forward svc/argocd-server -n argocd 8080:443
+```
+
+## 16. Expected Outcomes
+
+1. Source changes are pushed to `main`.
+2. GitHub Actions runs for a qualifying push or manual dispatch.
+3. Docker Hub secrets are validated.
+4. Both images are built and pushed with `latest` and SHA tags.
+5. Helm values are updated with both SHA tags.
+6. The bot commits the values update to `main`.
+7. Argo CD monitors `main` at `helm/microservices`.
+8. Argo CD renders and synchronizes the chart.
+9. Kubernetes Deployments use the image tags declared in Helm values.
+10. Both microservices' Pods become Running and Ready.
+11. The Argo CD Application reports Synced and Healthy.
+
+Verify each outcome using GitHub Actions, Docker Hub, Git, Argo CD and Kubernetes.
+
+## 17. Conclusion
+
+This POC extends the microservices deployment established in POC 01 by introducing automated CI and GitOps-based continuous delivery. GitHub Actions builds and publishes both microservice images, updates the Helm values with the full commit SHA and pushes the change to GitHub. Argo CD monitors the Helm chart at `helm/microservices`, renders the desired Kubernetes resources and synchronizes the Minikube cluster. Kubernetes rolls out the declared image versions and maintains the configured replicas.
+
+Git remains the source of truth for deployment configuration.
+
+**End of POC 02.**
+
+---
+
+**Manifest accuracy note:** The GitHub Actions workflow, Argo CD Application settings, image repositories, ports, replica counts, Service types and Helm values structure above are based on the project details available in this conversation. The Helm template snippets are reference implementations showing the required value bindings and resource configuration; the exact contents of the repository's `templates/*.yaml`, `_helpers.tpl` and `Chart.yaml` were not available for direct inspection while preparing this document. Preserve the committed versions of those files if their names, helpers, labels or metadata differ.
