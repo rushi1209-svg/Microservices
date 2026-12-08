@@ -8,7 +8,7 @@ spec:
   source:
     repoURL: https://github.com/rushi1209-svg/Microservices.git
     targetRevision: main
-    path: k8s
+    path: helm/microservices
   destination:
     server: https://kubernetes.default.svc
     namespace: default
