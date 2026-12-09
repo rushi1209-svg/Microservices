@@ -893,26 +893,7 @@ git log --oneline -10
 
 ---
 
-## 11. Evidence and screenshots to include
-
-Capture the following evidence from the actual environment:
-
-1. GitHub repository tree showing `argocd/microservices-dev.yaml`, `microservices-stage.yaml`, `microservices-prod.yaml`.
-2. Helm folder showing `values-dev.yaml`, `values-stage.yaml`, and `values-prod.yaml`.
-3. Each values file showing replica counts and the common SHA tag.
-4. Argo CD Applications list showing DEV, STAGE and PROD as `Synced` and `Healthy`.
-5. Argo CD STAGE resource tree showing two Services and two Deployments as `Healthy` and `Synced`.
-6. DEV deployment command output showing `1/1` replicas for both services.
-7. STAGE deployment command output showing `2/2` replicas for both services.
-8. PROD deployment command output showing `3/3` replicas for both services.
-9. Pod output showing the expected number of Running and Ready Pods.
-10. Service and EndpointSlice output for each namespace.
-
-Do not include passwords, tokens or other credentials in screenshots.
-
----
-
-## 12. Conclusion
+## 11. Conclusion
 
 POC 03 extends the POC 02 microservices CI/CD and GitOps implementation into a three-environment deployment model. A single Helm chart is reused by three Argo CD Applications. Each Application selects its own values file and deploys into its own Kubernetes namespace.
 
