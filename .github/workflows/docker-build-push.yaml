@@ -15,6 +15,11 @@ on:
 permissions:
   contents: write
 
+# Prevent two runs of this workflow from updating main at the same time.
+concurrency:
+  group: microservices-main-image-update
+  cancel-in-progress: false
+
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
@@ -22,6 +27,9 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          # Fetch full history so the workflow can safely rebase onto latest main.
+          fetch-depth: 0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -129,5 +137,30 @@ jobs:
             echo "No DEV Helm changes detected"
           else
             git commit -m "Update DEV image tags to ${GITHUB_SHA}"
-            git push origin HEAD:main
+
+            # GitHub main may have received another commit after checkout.
+            # Fetch/rebase and retry the push to avoid a non-fast-forward rejection.
+            for attempt in 1 2 3 4 5; do
+              echo "Push attempt ${attempt}/5"
+
+              git fetch origin main
+
+              if ! git rebase origin/main; then
+                echo "ERROR: Rebase conflict while integrating the latest origin/main."
+                echo "The workflow will stop rather than overwrite either change."
+                git rebase --abort || true
+                exit 1
+              fi
+
+              if git push origin HEAD:main; then
+                echo "DEV Helm image-tag update pushed successfully."
+                exit 0
+              fi
+
+              echo "Push was rejected because main changed again. Retrying..."
+              sleep 2
+            done
+
+            echo "ERROR: Could not push after 5 attempts."
+            exit 1
           fi
