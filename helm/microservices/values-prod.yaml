@@ -1,15 +1,13 @@
 userService:
   replicaCount: 3
-
   image:
     repository: rushi1209/user_service
-    tag: "abc1234"
+    tag: "c5d6b924bc8d5dc1d9f3eb989890bc2a1feaf702"
     pullPolicy: IfNotPresent
 
 orderService:
   replicaCount: 3
-
   image:
     repository: rushi1209/order-service
-    tag: "abc1234"
+    tag: "c5d6b924bc8d5dc1d9f3eb989890bc2a1feaf702"
     pullPolicy: IfNotPresent
