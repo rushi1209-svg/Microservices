@@ -1,0 +1,15 @@
+userService:
+  replicaCount: 1
+
+  image:
+    repository: rushi1209/user_service
+    tag: "dev-abc1234"
+    pullPolicy: IfNotPresent
+
+orderService:
+  replicaCount: 1
+
+  image:
+    repository: rushi1209/order-service
+    tag: "dev-abc1234"
+    pullPolicy: IfNotPresent
