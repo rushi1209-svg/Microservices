@@ -1,0 +1,26 @@
+
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+
+metadata:
+  name: microservices-stage
+  namespace: argocd
+
+spec:
+  project: default
+
+  source:
+    repoURL: https://github.com/rushi1209-svg/Microservices.git
+    targetRevision: main
+    path: helm/microservices
+    helm:
+      valueFiles:
+        - values-stage.yaml
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: stage
+
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
