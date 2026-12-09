@@ -67,34 +67,67 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/order-service:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/order-service:${{ github.sha }}
 
-      - name: Update Helm Image Tags
+      
+      - name: Update DEV Helm Image Tags
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          echo "Updating Helm values.yaml..."
+          python - <<'PY'
+          import os
+          from pathlib import Path
 
-          TAG_COUNT=$(grep -c '^    tag:' helm/microservices/values.yaml)
+          path = Path("helm/microservices/values-dev.yaml")
+          lines = path.read_text().splitlines(keepends=True)
 
-          if [ "$TAG_COUNT" -ne 2 ]; then
-            echo "ERROR: Expected exactly 2 image tag entries"
-            exit 1
-          fi
+          current_service = None
+          inside_image = False
+          updated = 0
+          output = []
 
-          sed -i -E "s|^    tag: .*|    tag: ${IMAGE_TAG}|" helm/microservices/values.yaml
+          for line in lines:
+              stripped = line.strip()
+              indent = len(line) - len(line.lstrip())
 
-          echo "Updated Helm image tags:"
-          grep -n '    tag:' helm/microservices/values.yaml
+              if indent == 0 and stripped.endswith(":"):
+                  current_service = stripped[:-1]
+                  inside_image = False
 
-      - name: Commit and Push Helm Changes
+              elif current_service and indent == 2:
+                  inside_image = stripped == "image:"
+
+              if (
+                  current_service in ("userService", "orderService")
+                  and inside_image
+                  and indent == 4
+                  and stripped.startswith("tag:")
+              ):
+                  line = f'    tag: "{os.environ["IMAGE_TAG"]}"\n'
+                  updated += 1
+
+              output.append(line)
+
+          if updated != 2:
+              raise SystemExit(
+                  f"Expected to update 2 image tags, updated {updated}"
+              )
+
+          path.write_text("".join(output))
+          print(f"Updated both DEV image tags to {os.environ['IMAGE_TAG']}")
+          PY
+
+          echo "Updated DEV values:"
+          cat helm/microservices/values-dev.yaml
+
+      - name: Commit and Push DEV Helm Changes
         run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add helm/microservices/values.yaml
+          git add helm/microservices/values-dev.yaml
 
           if git diff --cached --quiet; then
-            echo "No Helm changes detected"
+            echo "No DEV Helm changes detected"
           else
-            git commit -m "Update Helm image tags to ${{ github.sha }}"
+            git commit -m "Update DEV image tags to ${GITHUB_SHA}"
             git push origin HEAD:main
           fi
