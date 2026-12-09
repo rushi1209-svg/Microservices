@@ -16,7 +16,7 @@ spec:
 
     helm:
       valueFiles:
-        - values-dev.yaml
+        - values-01-dev.yaml
 
   destination:
     server: https://kubernetes.default.svc

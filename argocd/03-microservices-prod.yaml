@@ -15,7 +15,7 @@ spec:
     path: helm/microservices
     helm:
       valueFiles:
-        - values-prod.yaml
+        - values-03-prod.yaml
 
   destination:
     server: https://kubernetes.default.svc
