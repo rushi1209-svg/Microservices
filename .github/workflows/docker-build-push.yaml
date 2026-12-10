@@ -21,9 +21,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-push:
+  
+  test:
+    name: Run API Tests
     runs-on: ubuntu-latest
 
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            User-service/package-lock.json
+            Order-service/package-lock.json
+
+      - name: Install User Service Dependencies
+        working-directory: User-service
+        run: npm ci
+
+      - name: Run User Service Tests
+        working-directory: User-service
+        run: npm test
+
+      - name: Install Order Service Dependencies
+        working-directory: Order-service
+        run: npm ci
+
+      - name: Run Order Service Tests
+        working-directory: Order-service
+        run: npm test
+
+  build-and-push:
+    needs: test
+    runs-on: ubuntu-latest
+ 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4

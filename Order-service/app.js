@@ -13,9 +13,10 @@ app.get("/orders", (req, res) => {
   ]);
 });
 
-app.listen(3001, () => {
-  console.log("Order Service Started");
-});
+module.exports = app;
 
-
-
+if (require.main === module) {
+  app.listen(3001, () => {
+    console.log("Order Service Started");
+  });
+}
