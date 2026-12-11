@@ -3,12 +3,12 @@ userService:
   replicaCount: 2
   image:
     repository: rushi1209/user_service
-    tag: "34b80bf6cbe8d2ecc3e8259df704cafb447eabc1"
+    tag: "f90d15ddb4d80ca9eb693b580854aed284b50b1b"
     pullPolicy: IfNotPresent
 
 orderService:
   replicaCount: 2
   image:
     repository: rushi1209/order-service
-    tag: "34b80bf6cbe8d2ecc3e8259df704cafb447eabc1"
+    tag: "f90d15ddb4d80ca9eb693b580854aed284b50b1b"
     pullPolicy: IfNotPresent
