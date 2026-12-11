@@ -218,26 +218,57 @@ jobs:
         run: |
           python - <<'PY'
           import os
-          import re
           from pathlib import Path
 
           path = Path("helm/microservices/values-02-stage.yaml")
-          content = path.read_text()
+          lines = path.read_text().splitlines(keepends=True)
 
-          content, count = re.subn(
-              r'(?m)^(\s*tag:\s*).+$',
-              lambda m: m.group(1) + '"' + os.environ["IMAGE_TAG"] + '"',
-              content
-          )
+          current_service = None
+          inside_image = False
+          updated = {
+              "userService": 0,
+              "orderService": 0
+          }
+          output = []
 
-          if count != 2:
+          for line in lines:
+              stripped = line.strip()
+              indent = len(line) - len(line.lstrip())
+
+              if indent == 0 and stripped.endswith(":"):
+                  current_service = stripped[:-1]
+                  inside_image = False
+
+              elif current_service and indent == 2:
+                  inside_image = stripped == "image:"
+
+              if (
+                  current_service in updated
+                  and inside_image
+                  and indent == 4
+                  and stripped.startswith("tag:")
+              ):
+                  line = f'    tag: "{os.environ["IMAGE_TAG"]}"\n'
+                  updated[current_service] += 1
+
+              output.append(line)
+
+          if updated != {"userService": 1, "orderService": 1}:
               raise SystemExit(
-                  f"Expected 2 image tags, found {count}"
+                  f"Expected exactly one image tag per service. Found: {updated}"
               )
 
-          path.write_text(content)
-          print(f"STAGE promoted to {os.environ['IMAGE_TAG']}")
+          path.write_text("".join(output))
+
+          print(
+              f"STAGE updated successfully: "
+              f"userService={updated['userService']}, "
+              f"orderService={updated['orderService']}"
+          )
           PY
+
+          echo "Updated STAGE values:"
+          cat helm/microservices/values-02-stage.yaml
 
       - name: Commit and Push STAGE Promotion
         run: |
@@ -246,10 +277,35 @@ jobs:
 
           git add helm/microservices/values-02-stage.yaml
 
-          if ! git diff --cached --quiet; then
-            git commit -m "Automatically promote image ${GITHUB_SHA} to STAGE"
-            git push origin HEAD:main
-          else
+          if git diff --cached --quiet; then
             echo "STAGE already uses this image tag."
+          else
+            git commit -m "Automatically promote image ${GITHUB_SHA} to STAGE"
+
+            # GitHub main may have changed after this job checked it out.
+            # Fetch/rebase and retry rather than force-pushing over remote work.
+            for attempt in 1 2 3 4 5; do
+              echo "STAGE push attempt ${attempt}/5"
+
+              git fetch origin main
+
+              if ! git rebase origin/main; then
+                echo "ERROR: Rebase conflict while integrating the latest origin/main."
+                echo "The workflow will stop rather than overwrite either change."
+                git rebase --abort || true
+                exit 1
+              fi
+
+              if git push origin HEAD:main; then
+                echo "STAGE Helm image-tag update pushed successfully."
+                exit 0
+              fi
+
+              echo "Push was rejected because main changed again. Retrying..."
+              sleep 2
+            done
+
+            echo "ERROR: Could not push the STAGE update after 5 attempts."
+            exit 1
           fi
 
