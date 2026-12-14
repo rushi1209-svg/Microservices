@@ -37,6 +37,26 @@ spec:
           # Don't download the bundled plugins at startup (slow, needs internet).
           env:
             GF_PLUGINS_PREINSTALL_DISABLED: "true"
+          # Read-only DB password for the SQL data source, from a Secret
+          # created out-of-band (see secrets-templates/README.md).
+          envValueFrom:
+            PG_GRAFANA_PASSWORD:
+              secretKeyRef:
+                name: grafana-postgres
+                key: password
+          additionalDataSources:
+            - name: PostgreSQL
+              uid: postgres
+              type: grafana-postgresql-datasource
+              access: proxy
+              url: postgres.database.svc.cluster.local:5432
+              user: grafana_ro
+              jsonData:
+                database: appdb
+                sslmode: disable
+                postgresVersion: 1700
+              secureJsonData:
+                password: $PG_GRAFANA_PASSWORD
           resources:
             requests:
               cpu: 100m

@@ -1,0 +1,196 @@
+# PostgreSQL for the microservices demo, plus a Prometheus exporter.
+# Passwords come from the Secret "postgres-credentials" (created by hand,
+# never committed - see secrets-templates/README.md).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: database
+data:
+  # Runs once, only when the data directory is empty (first start).
+  init.sh: |
+    #!/bin/sh
+    set -e
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<SQL
+    CREATE ROLE grafana_ro LOGIN PASSWORD '$GRAFANA_RO_PASSWORD';
+    CREATE ROLE exporter  LOGIN PASSWORD '$EXPORTER_PASSWORD';
+    GRANT pg_monitor TO exporter;
+
+    CREATE TABLE users (
+      id         serial PRIMARY KEY,
+      name       text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE orders (
+      id         serial PRIMARY KEY,
+      user_id    int NOT NULL REFERENCES users(id),
+      product    text NOT NULL,
+      quantity   int NOT NULL DEFAULT 1,
+      amount     numeric(10,2) NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+
+    INSERT INTO users (name) VALUES ('John'), ('Alice');
+
+    -- one week of sample orders, one per hour
+    INSERT INTO orders (user_id, product, quantity, amount, created_at)
+    SELECT 1 + (g % 2),
+           (ARRAY['Laptop','Mouse','Keyboard','Monitor'])[1 + (g % 4)],
+           1 + (g % 3),
+           round((10 + (g * 7 % 90))::numeric, 2),
+           now() - (g || ' hours')::interval
+    FROM generate_series(1, 168) AS g;
+
+    GRANT USAGE ON SCHEMA public TO grafana_ro;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO grafana_ro;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO grafana_ro;
+    SQL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: database
+  labels:
+    app: postgres
+spec:
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: database
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      securityContext:
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: appdb
+            - name: POSTGRES_USER
+              value: postgres
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: postgres-password }
+            - name: GRAFANA_RO_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: grafana-ro-password }
+            - name: EXPORTER_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: exporter-password }
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-d", "appdb"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-d", "appdb"]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: 500m, memory: 384Mi }
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+      volumes:
+        - name: init
+          configMap:
+            name: postgres-init
+            defaultMode: 0555
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-exporter
+  namespace: database
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres-exporter
+  template:
+    metadata:
+      labels:
+        app: postgres-exporter
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+      containers:
+        - name: exporter
+          image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1
+          ports:
+            - name: metrics
+              containerPort: 9187
+          env:
+            - name: DATA_SOURCE_URI
+              value: postgres.database.svc.cluster.local:5432/appdb?sslmode=disable
+            - name: DATA_SOURCE_USER
+              value: exporter
+            - name: DATA_SOURCE_PASS
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: exporter-password }
+          readinessProbe:
+            httpGet: { path: /, port: metrics }
+            initialDelaySeconds: 5
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits:   { cpu: 100m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-exporter
+  namespace: database
+  labels:
+    app.kubernetes.io/name: postgres-exporter
+spec:
+  selector:
+    app: postgres-exporter
+  ports:
+    - name: metrics
+      port: 9187
+      targetPort: metrics
