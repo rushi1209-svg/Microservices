@@ -60,3 +60,27 @@ Create the name of the service account to use
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{/*
+Database connection environment for the services. Rendered only when
+database.enabled is true, so environments without a database are unaffected.
+The password is read from a Secret created outside Git.
+*/}}
+{{- define "microservices.dbEnv" -}}
+{{- if .Values.database.enabled }}
+env:
+  - name: DB_HOST
+    value: {{ .Values.database.host | quote }}
+  - name: DB_PORT
+    value: {{ .Values.database.port | quote }}
+  - name: DB_NAME
+    value: {{ required "database.name is required when database.enabled" .Values.database.name | quote }}
+  - name: DB_USER
+    value: {{ required "database.user is required when database.enabled" .Values.database.user | quote }}
+  - name: DB_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: {{ .Values.database.secretName }}
+        key: {{ .Values.database.secretKey }}
+{{- end }}
+{{- end }}

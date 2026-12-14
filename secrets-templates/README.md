@@ -37,3 +37,25 @@ kubectl -n monitoring create secret generic grafana-postgres \
 
 The init script (database/postgres.yaml) only runs when the data volume is
 empty, so changing these passwords later also needs the DB roles updated.
+
+## Per-environment application database logins
+
+Each environment has its own database (`appdb_dev`, `appdb_stage`, `appdb_prod`)
+and a read-only login (`app_dev`, ...). Create the passwords BEFORE syncing, because
+the StatefulSet and the service pods reference these Secrets:
+
+```
+for e in dev stage prod; do
+  PW=$(openssl rand -hex 16)
+  kubectl -n database patch secret postgres-credentials --type merge \
+    -p "{\"stringData\":{\"app-$e-password\":\"$PW\"}}"
+  kubectl -n $e create secret generic db-credentials --from-literal=password=$PW
+done
+```
+
+On a volume that already has data, create the databases and logins once after the
+StatefulSet restarts (the script is idempotent):
+
+```
+kubectl -n database exec postgres-0 -- sh /docker-entrypoint-initdb.d/20-app-databases.sh
+```

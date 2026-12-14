@@ -28,3 +28,15 @@ orderService:
     type: NodePort
     port: 80
     targetPort: 3001
+
+# PostgreSQL connection. Disabled by default; the per-environment values files
+# enable it and set the database name and user. The password is read from the
+# Secret named below (create it in the environment's namespace).
+database:
+  enabled: false
+  host: postgres.database.svc.cluster.local
+  port: 5432
+  name: ""
+  user: ""
+  secretName: db-credentials
+  secretKey: password
