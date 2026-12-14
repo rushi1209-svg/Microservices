@@ -20,6 +20,7 @@ The final observed state recorded during this work was:
 - Alertmanager loaded the SMTP configuration from a Secret. A test alert was accepted (HTTP 200), and Alertmanager reported email notifications sent with zero failures in every error category.
 - Grafana `13.4.0` reported a healthy database, two data sources (Prometheus and Alertmanager) and 29 dashboards, including an `ArgoCD` dashboard.
 - A final `kubectl get pods -A` showed every pod `Running` or `Completed`.
+- A PostgreSQL database with a postgres-exporter was deployed through ArgoCD (the `database` Application). Prometheus reported `pg_up = 1`, four database alert rules were loaded, and Grafana ran SQL queries through a provisioned PostgreSQL data source, with a SQL dashboard (Section 19).
 
 This document distinguishes executed and observed work from items that still require a separate check. In particular, receipt of the test email in a mailbox was not observable from the workstation and is listed as a verification item. The cause of an ApplicationSet controller crash loop discovered during the work was not diagnosed in this session, and is recorded as reported by the user.
 
@@ -35,6 +36,7 @@ The POC-5 objectives were to:
 6. Deploy all monitoring configuration through ArgoCD from the `main` branch.
 7. Verify scraping, rule loading, notification delivery and dashboard availability against the running cluster.
 8. Record the problems encountered and the recovery steps performed.
+9. Add a PostgreSQL database, monitor it in Prometheus with an exporter, and make it queryable with SQL from Grafana (Section 19).
 
 ## 3. Project inventory and environment
 
@@ -63,10 +65,16 @@ Files added to `main` during POC-5:
 argocd/
   04-monitoring-prometheus.yaml      # Application: kube-prometheus-stack (Helm)
   05-monitoring-config.yaml          # Application: syncs the monitoring/ folder
+  06-database.yaml                   # Application: syncs the database/ folder
+database/
+  postgres.yaml                      # PostgreSQL StatefulSet, init script, exporter (Section 19)
 monitoring/
   argocd-servicemonitors.yaml        # 4 ServiceMonitors for ArgoCD components
   argocd-alerts.yaml                 # PrometheusRule with 4 alerts
   argocd-dashboard.yaml              # ConfigMap holding the ArgoCD Grafana dashboard
+  postgres-servicemonitor.yaml       # ServiceMonitor for postgres-exporter
+  postgres-alerts.yaml               # PrometheusRule with 4 database alerts
+  postgres-dashboard.yaml            # ConfigMap holding the SQL and health dashboard
 secrets-templates/
   alertmanager.yaml.example          # Alertmanager config template (placeholders only)
   README.md                          # Commands to create the Secrets
@@ -503,6 +511,8 @@ Commits pushed to `main` in POC-5:
 | `484549d` | Enable Grafana; Alertmanager email through Secrets; `secrets-templates/` |
 | `8f1bc47` | Tune Grafana: more CPU, disable plugin preinstall, patient probes |
 | `27777eb` | Add the ArgoCD Grafana dashboard ConfigMap; enable ServerSideApply on `monitoring-config` |
+| `59f6ca7` | Rename `POC-O2` (letter O) to `POC-02` so the POC files sort numerically (documentation commit `9954fc0` added this POC-05 file) |
+| `6abc1ea` | Add PostgreSQL, postgres-exporter, the Grafana SQL data source, and database alerts and dashboard (Section 19) |
 
 Repository housekeeping performed:
 
@@ -551,6 +561,7 @@ The port-forward had ended with the Minikube restart. It must be restarted after
 - Grafana `13.4.0` is healthy, with two data sources and 29 dashboards including `ArgoCD`.
 - `monitoring-config` and `monitoring-stack` are `Synced` and `Healthy`, and all cluster pods were `Running` or `Completed`.
 - No credentials were committed; the repository was searched for the SMTP password and sender address before each push containing the template.
+- PostgreSQL (`appdb`) runs with 168 sample orders; Prometheus reports `pg_up = 1`; Grafana's PostgreSQL data source reports `Database Connection OK` and a SQL query through Grafana's query API returned the expected rows; the read-only role was confirmed unable to write (Section 19).
 
 ### 18.2 Items to verify separately
 
@@ -565,9 +576,148 @@ The port-forward had ended with the Minikube restart. It must be restarted after
 9. **Leftover resources in the `default` namespace:** duplicate `user-service`, `order-service`, `nginx` and a finished `dns-test` pod remain from the older `microservices-demo` Application and first manual deployments.
 10. **Items from the project review (Section 5):** the Dockerfile, Helm chart, CI workflow and repository-layout recommendations were not implemented, and the microservices still expose no metrics.
 11. **Alert tuning:** the thresholds (15 minutes, 10 minutes, 5 minutes) and the 4-hour repeat interval are initial values. Review them against real usage.
+12. **Database items (Section 19):** the User and Order services do not use the new database yet; the database dashboard panels were verified through Grafana's API, not viewed in a browser; the four database alerts were loaded but never fired; and a production-grade setup would need backups and a decision on the single-replica, 1Gi design.
 
-## 19. Conclusion
+## 19. PostgreSQL database and SQL querying from Grafana
+
+### 19.1 Question and design decision
+
+The question was whether SQL queries can be run from Prometheus and Grafana.
+
+- **Prometheus cannot run SQL.** It is a time-series database queried with PromQL, and it only collects metrics from `/metrics` endpoints. A database is observed through an exporter, which turns database statistics (connections, transactions, deadlocks) into metrics. The exporter does not let a user run their own queries.
+- **Grafana can run SQL**, through a PostgreSQL, MySQL or SQL Server data source, in Explore and in dashboard panels.
+
+The project had no database: both services return hard-coded lists. The user chose to deploy **PostgreSQL inside the cluster** and to connect **both** an exporter for Prometheus and a SQL data source for Grafana.
+
+### 19.2 Files added
+
+| File | Purpose |
+|---|---|
+| `database/postgres.yaml` | ConfigMap with the init script, Service, StatefulSet (PostgreSQL 17, 1Gi volume), `postgres-exporter` Deployment and Service |
+| `argocd/06-database.yaml` | ArgoCD Application that syncs the `database/` folder into namespace `database` |
+| `monitoring/postgres-servicemonitor.yaml` | Prometheus scrapes the exporter on port `metrics` every 30s |
+| `monitoring/postgres-alerts.yaml` | PrometheusRule with four database alerts |
+| `monitoring/postgres-dashboard.yaml` | ConfigMap with the Grafana dashboard "PostgreSQL - SQL and Health" |
+| `argocd/04-monitoring-prometheus.yaml` | Adds the Grafana PostgreSQL data source and its password variable |
+| `secrets-templates/README.md` | Commands to create the new Secrets |
+
+The image names were confirmed to exist before use (`postgres:17-alpine` and `quay.io/prometheuscommunity/postgres-exporter:v0.17.1`), and all five new manifests passed a Kubernetes server-side dry run before being committed.
+
+### 19.3 Database design
+
+The init script runs once, when the data directory is empty on first start. It creates:
+
+| Object | Purpose |
+|---|---|
+| Database `appdb` | Created by the container through `POSTGRES_DB` |
+| Role `grafana_ro` | Login role with `SELECT` only (granted on existing tables and by default privileges for new ones) |
+| Role `exporter` | Login role with the built-in `pg_monitor` role, used only by postgres-exporter |
+| Table `users` | `id`, `name`, `created_at`; two rows (John, Alice), matching the User Service sample data |
+| Table `orders` | `id`, `user_id`, `product`, `quantity`, `amount`, `created_at`; 168 generated rows, one per hour for one week, so time-series panels have data |
+
+The StatefulSet runs as user and group `70` (the `postgres` user in the Alpine image) with `fsGroup: 70`, sets `PGDATA` to a subdirectory of the volume, and uses `pg_isready` for readiness and liveness probes. Resource limits are 500m CPU and 384Mi memory.
+
+### 19.4 Secrets
+
+No database password is stored in Git. Two Secrets were created by hand before deployment, with randomly generated 32-character hex passwords (not displayed):
+
+| Secret | Namespace | Keys |
+|---|---|---|
+| `postgres-credentials` | `database` | `postgres-password`, `grafana-ro-password`, `exporter-password` |
+| `grafana-postgres` | `monitoring` | `password` (the same value as `grafana-ro-password`) |
+
+The two values were compared and confirmed identical. The Grafana Secret must live in `monitoring` because Grafana's pod reads it. The Secrets were created **before** the push, because Grafana's pod references `grafana-postgres` and cannot start if it is missing. The creation commands are in `secrets-templates/README.md`.
+
+### 19.5 Prometheus: exporter, ServiceMonitor and alerts
+
+`postgres-exporter` connects as the `exporter` role to `postgres.database.svc.cluster.local:5432/appdb` and listens on port `9187` (port name `metrics`). The `ServiceMonitor` in `monitoring` selects the exporter Service (label `app.kubernetes.io/name: postgres-exporter`) in namespace `database`. The PrometheusRule carries the `release: monitoring` label that Prometheus requires (see Section 8.2).
+
+| Alert | Expression (summary) | For | Severity |
+|---|---|---|---|
+| `PostgresDown` | `pg_up == 0` | 2m | critical |
+| `PostgresExporterDown` | `up{job="postgres-exporter"} == 0` | 5m | warning |
+| `PostgresTooManyConnections` | `sum(pg_stat_activity_count) > 0.8 * max(pg_settings_max_connections)` | 5m | warning |
+| `PostgresDeadlocks` | `increase(pg_stat_database_deadlocks{datname="appdb"}[10m]) > 0` | none | warning |
+
+These alerts use the same Alertmanager routing as Section 11, so they are emailed through the existing SMTP receiver.
+
+### 19.6 Grafana PostgreSQL data source
+
+The data source is provisioned from the Helm values (`grafana.additionalDataSources`), so it survives pod restarts and needs no manual setup:
+
+```yaml
+envValueFrom:
+  PG_GRAFANA_PASSWORD:
+    secretKeyRef: { name: grafana-postgres, key: password }
+additionalDataSources:
+  - name: PostgreSQL
+    uid: postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: postgres.database.svc.cluster.local:5432
+    user: grafana_ro
+    jsonData: { database: appdb, sslmode: disable, postgresVersion: 1700 }
+    secureJsonData:
+      password: $PG_GRAFANA_PASSWORD
+```
+
+The password reaches Grafana as an environment variable from the Secret, and Grafana substitutes `$PG_GRAFANA_PASSWORD` when it loads the provisioning file. The data source connects as the read-only role, so a mistaken or malicious query from a dashboard cannot modify data. `sslmode: disable` is acceptable for in-cluster traffic in this local environment; enable TLS for any wider use.
+
+### 19.7 SQL dashboard
+
+The ConfigMap `postgres-grafana-dashboard` (label `grafana_dashboard: "1"`, folder `Database`) is loaded by the Grafana sidecar, exactly as in Section 10.4. It contains five panels:
+
+| Panel | Source | Query (summary) |
+|---|---|---|
+| PostgreSQL up | Prometheus | `pg_up` |
+| Active connections | Prometheus | `sum(pg_stat_activity_count)` |
+| Orders per hour | SQL | `date_trunc('hour', created_at)` count, filtered by `$__timeFilter(created_at)` |
+| Revenue by product | SQL | `sum(amount * quantity)` grouped by `product` |
+| Orders by customer | SQL | `orders` joined to `users`, count per name |
+
+Example query for Grafana Explore (Code mode, PostgreSQL data source):
+
+```sql
+SELECT product, sum(amount * quantity) AS revenue
+FROM orders
+GROUP BY product
+ORDER BY revenue DESC
+```
+
+In time-series panels the time column must be named `time` and the query should filter with `$__timeFilter(<column>)`.
+
+### 19.8 Deployment and verification
+
+The files were committed and pushed to `main` (commit `6abc1ea`), then applied:
+
+```bash
+kubectl apply -f argocd/06-database.yaml -f argocd/04-monitoring-prometheus.yaml
+```
+
+The Application objects are applied by hand (see Section 13), so applying `04` was required for the Grafana values to take effect. It restarted the Grafana pod, which dropped the earlier Grafana port-forward; it was started again.
+
+| Check | Result |
+|---|---|
+| ArgoCD `database` Application | `Synced` and `Healthy` |
+| Pods in `database` | `postgres-0` and `postgres-exporter` `1/1 Running`, 0 restarts; PVC `data-postgres-0` `Bound` (1Gi) |
+| Row counts as `postgres` | `orders = 168`, `users = 2`; roles `grafana_ro` and `exporter` exist |
+| Read-only role | `SELECT count(*) FROM orders` returned `168`; `DELETE FROM orders` returned `permission denied for table orders` |
+| Prometheus | `pg_up = 1`; `sum(pg_stat_activity_count) = 3`; all four `Postgres*` alerts loaded |
+| Grafana data source | Listed with `uid: postgres`; health check returned `Database Connection OK` |
+| SQL through Grafana's query API | Units per product returned `[84, 84, 84, 84]` for Keyboard, Laptop, Monitor and Mouse |
+| Dashboard | A search returned `PostgreSQL - SQL and Health` |
+
+**Timing note:** immediately after the apply, `pg_up` returned no data and the Prometheus target showed health `unknown`. The ServiceMonitor was only about 70 seconds old; the first scrape and value arrived shortly afterwards. This was a first-scrape delay, not a fault.
+
+### 19.9 Limitations
+
+- The User and Order services do **not** use this database; they still return hard-coded lists. Connecting them needs code changes in both services plus Helm values and a Secret for their database credentials.
+- The database is a single replica with a 1Gi volume and no backups, which is suitable only for this local demonstration.
+- The init script runs only on an empty volume. Changing the passwords in `postgres-credentials` later does not change the passwords of the existing roles; those would also need updating inside the database.
+- The dashboard panels and the four database alerts were verified through APIs and rule listings. The panels were not viewed in a browser and none of the alerts has fired.
+
+## 20. Conclusion
 
 POC-5 added monitoring, alerting and dashboards to the GitOps platform. Prometheus now scrapes ArgoCD, alert rules detect unhealthy or out-of-sync applications and unavailable components, Alertmanager sends email through credentials held in Kubernetes Secrets, and Grafana presents Kubernetes, Prometheus, Alertmanager and ArgoCD dashboards. The monitoring definitions are stored in Git and deployed by ArgoCD, with the exception of the two Application objects and the Secrets, which are applied by hand.
 
-The work also exposed and resolved several operational problems: alert rules not selected by Prometheus, Helm value changes that did not reach the cluster because the Application object is not GitOps-managed, and a Minikube memory cap that made Grafana and the control plane unstable. It also surfaced a crash-looping ApplicationSet controller that the new alert detected. The remaining work is operational: confirm email delivery, rotate the exposed app password and change the Grafana password, make the memory increase permanent, decide on an app-of-apps for the Application objects, and extend monitoring to the microservices themselves.
+The work also exposed and resolved several operational problems: alert rules not selected by Prometheus, Helm value changes that did not reach the cluster because the Application object is not GitOps-managed, and a Minikube memory cap that made Grafana and the control plane unstable. It also surfaced a crash-looping ApplicationSet controller that the new alert detected. A PostgreSQL database with an exporter was added afterwards, so Prometheus tracks the database's health and Grafana can run SQL against it through a read-only data source (Section 19). The remaining work is operational: confirm email delivery, rotate the exposed app password and change the Grafana password, make the memory increase permanent, decide on an app-of-apps for the Application objects, and extend monitoring to the microservices themselves.
