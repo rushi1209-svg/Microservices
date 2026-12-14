@@ -18,7 +18,29 @@ spec:
       releaseName: monitoring
       values: |
         grafana:
-          enabled: false
+          enabled: true
+          # Admin credentials come from a Secret created out-of-band
+          # (see secrets-templates/README.md) so nothing sensitive is in Git.
+          admin:
+            existingSecret: grafana-admin
+            userKey: admin-user
+            passwordKey: admin-password
+          ingress:
+            enabled: true
+            ingressClassName: nginx
+            hosts:
+              - grafana.local
+            path: /
+          persistence:
+            enabled: true
+            size: 1Gi
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
 
         prometheus:
           enabled: true
@@ -54,6 +76,9 @@ spec:
           enabled: true
           alertmanagerSpec:
             replicas: 1
+            # Full Alertmanager config (incl. SMTP password) lives in this
+            # Secret, created out-of-band. Key must be "alertmanager.yaml".
+            configSecret: alertmanager-config
             resources:
               requests:
                 cpu: 50m
