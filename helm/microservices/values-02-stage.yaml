@@ -3,14 +3,14 @@ userService:
   replicaCount: 2
   image:
     repository: rushi1209/user_service
-    tag: "701fb3de121e4cb8dc68a60a7977d1a848bf0bd1"
+    tag: "1caa62841452de9ddc66da1156381ef2261a10ee"
     pullPolicy: IfNotPresent
 
 orderService:
   replicaCount: 2
   image:
     repository: rushi1209/order-service
-    tag: "701fb3de121e4cb8dc68a60a7977d1a848bf0bd1"
+    tag: "1caa62841452de9ddc66da1156381ef2261a10ee"
     pullPolicy: IfNotPresent
 
 database:
