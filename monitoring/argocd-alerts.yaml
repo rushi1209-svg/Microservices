@@ -5,6 +5,7 @@ metadata:
   namespace: monitoring
   labels:
     app.kubernetes.io/part-of: observability
+    release: monitoring
 spec:
   groups:
     - name: argocd
