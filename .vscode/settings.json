@@ -1,0 +1,10 @@
+{
+  // Helm templates contain {{ ... }} and are not valid plain YAML. Treating them
+  // as "helm" (or plain text when no Helm extension is installed) stops the YAML
+  // checker from reporting hundreds of false errors. Render with `helm template`
+  // to validate them instead.
+  "files.associations": {
+    "**/helm/**/templates/*.yaml": "helm",
+    "**/helm/**/templates/*.tpl": "helm"
+  }
+}
