@@ -14,7 +14,7 @@ POC-5 adds an observability layer to the GitOps platform built in POC-1 to POC-4
 
 The final observed state recorded during this work was:
 
-- The `monitoring-stack` Application (`kube-prometheus-stack` chart `95.0.0`) and the new `monitoring-config` Application were `Synced` and `Healthy`, together with the four microservice Applications.
+- The `monitoring-stack` Application (`kube-prometheus-stack` chart `95.0.0`) and the new `monitoring-config` Application were `Synced` and `Healthy`, together with the four microservice Applications (one of them, `microservices-demo`, was retired afterwards; see Section 21).
 - Prometheus scraped four ArgoCD targets (application-controller, server, repo-server, applicationset-controller) and returned `argocd_app_info` for every Application.
 - Four ArgoCD alert rules were loaded in Prometheus: `ArgoCDAppOutOfSync`, `ArgoCDAppNotHealthy`, `ArgoCDSyncFailed` and `ArgoCDComponentDown`.
 - Alertmanager loaded the SMTP configuration from a Secret. A test alert was accepted (HTTP 200), and Alertmanager reported email notifications sent with zero failures in every error category.
@@ -39,6 +39,7 @@ The POC-5 objectives were to:
 8. Record the problems encountered and the recovery steps performed.
 9. Add a PostgreSQL database, monitor it in Prometheus with an exporter, and make it queryable with SQL from Grafana (Section 19).
 10. Connect the User and Order services to the database, with an isolated database and read-only login for each environment (Section 20).
+11. Clean up the leftover workloads in the `default` namespace and the obsolete manifests that created them (Section 21).
 
 ## 3. Project inventory and environment
 
@@ -125,7 +126,7 @@ The full set of repository files (services, Dockerfiles, Helm chart, workflow, A
 | Dockerfiles | Node 18 base image (end of life) while CI used Node 22; `npm install` instead of `npm ci`; no `.dockerignore`; container runs as root | Not changed |
 | Helm chart | No probes, resource limits or security context; unused `_helpers.tpl`; stale tag and `pullPolicy: Always` in `values.yaml` | Not changed |
 | CI workflow | Tests ran only on pushes to `main`; `latest` tag still pushed; write permission granted workflow-wide; duplicated tag-update script | Not changed |
-| Repository clutter | `k8s/` raw manifests, `argocd/application.yaml` and `argocd/update-repo.json` duplicate or conflict with the Helm flow | Not changed |
+| Repository clutter | `k8s/` raw manifests, `argocd/application.yaml` and `argocd/update-repo.json` duplicate or conflict with the Helm flow | Partly done later: `argocd/application.yaml` and `argocd/update-repo.json` were removed (Section 21); `k8s/` was not changed |
 | Application metrics | The two services expose no `/health` or `/metrics` endpoints | Not changed |
 
 ## 6. ServiceMonitors for ArgoCD
@@ -430,7 +431,7 @@ An app-of-apps root Application would remove this gap; it was prototyped during 
 kubectl get applications -n argocd
 ```
 
-Final result: `microservices-demo`, `microservices-dev`, `microservices-prod`, `microservices-stage`, `monitoring-config` and `monitoring-stack` all `Synced` and `Healthy`.
+Final result: `microservices-demo`, `microservices-dev`, `microservices-prod`, `microservices-stage`, `monitoring-config` and `monitoring-stack` all `Synced` and `Healthy`. (At that time. `microservices-demo` was retired afterwards, and `database` was added; see Sections 19 and 21.)
 
 ### Monitoring pods
 
@@ -521,6 +522,9 @@ Commits pushed to `main` in POC-5:
 | `6c5cc64` | Document the service connection in this POC (Section 20) |
 | `eb00389` | On branch `promote-db-to-prod`: merge `main` into `production`'s history and set the prod image tags to `1caa628` (Section 20.10) |
 | `7f93bdb` | Tip of `production` after the pull request was merged (Section 20.10) |
+| `e0882b9` | Document the production promotion in this POC (Sections 20.10 and 20.11) |
+| `e9de1b5` | Remove the retired `argocd/application.yaml` and the one-off `argocd/update-repo.json` (Section 21) |
+| `9a2c3e2` | Add the PostgreSQL data-flow diagrams to this POC (Section 19.10) |
 
 Repository housekeeping performed:
 
@@ -584,7 +588,7 @@ The port-forward had ended with the Minikube restart. It must be restarted after
 6. **Persist the memory limit:** `docker update` is lost if the Minikube container is recreated. Recreate the cluster with `--memory 6144 --cpus 4` to make it permanent.
 7. **Application objects outside GitOps:** `monitoring-stack` and `monitoring-config` were applied with `kubectl`. Decide whether to adopt an app-of-apps root Application so Git changes to the Application specs apply automatically.
 8. **Ingress access to Grafana and ArgoCD:** the `grafana.local` ingress needs a hosts-file entry and `minikube tunnel`, which were not set up. ArgoCD has no ingress. Adding one is optional.
-9. **Leftover resources in the `default` namespace:** duplicate `user-service`, `order-service`, `nginx` and a finished `dns-test` pod remain from the older `microservices-demo` Application and first manual deployments.
+9. **Leftover resources in the `default` namespace (resolved):** the duplicate `user-service` and `order-service`, `nginx` and the finished `dns-test` pod were removed, together with the `microservices-demo` Application that created the services. See Section 21.
 10. **Items from the project review (Section 5):** the Dockerfile, Helm chart, CI workflow and repository-layout recommendations were not implemented, and the microservices still expose no metrics.
 11. **Alert tuning:** the thresholds (15 minutes, 10 minutes, 5 minutes) and the 4-hour repeat interval are initial values. Review them against real usage.
 12. **Database items (Sections 19 and 20):** the database dashboard panels were verified through Grafana's API, not viewed in a browser; the four database alerts were loaded but never fired; and a production-grade setup would need backups and a decision on the single-replica, 1Gi design.
@@ -989,7 +993,7 @@ After the pull request was merged, `production` was at `7f93bdb` and contained `
 | `order-service` `/health` | `{"status":"ok","database":"up"}`, HTTP 200 |
 | `order-service` `/orders` | 100 orders returned |
 | PostgreSQL connections | `app_prod` held 2 connections to `appdb_prod` |
-| All ArgoCD Applications | `database`, `microservices-demo`, `-dev`, `-stage`, `-prod`, `monitoring-config` and `monitoring-stack` all `Synced` and `Healthy` |
+| All ArgoCD Applications | `database`, `microservices-demo`, `-dev`, `-stage`, `-prod`, `monitoring-config` and `monitoring-stack` all `Synced` and `Healthy` (`microservices-demo` was retired afterwards, Section 21) |
 
 **About the 100.** `appdb_prod` holds 168 orders, but `GET /orders` returns at most 100 (`LIMIT 100` in the query), so 100 is the expected result, not a missing data problem.
 
@@ -1007,7 +1011,59 @@ The three environments now run the same image against their own database:
 
 **Housekeeping.** The branch `promote-db-to-prod` exists locally and on GitHub after the merge and can be deleted. It was not removed as part of this work.
 
-## 21. Conclusion
+## 21. Cleanup of the `default` namespace and obsolete manifests
+
+### 21.1 Why
+
+Once dev, stage and prod all ran the same database-connected image, the `default` namespace still held older workloads from the first manual deployments and from a base-values Application. They duplicated what the three environments already ran, so they were reviewed and removed.
+
+### 21.2 What was in `default` before
+
+| Item | Origin | Managed by ArgoCD? |
+|---|---|---|
+| Deployments `user-service` and `order-service` (2 replicas each) and their Services (`order-service` as `NodePort`, `user-service` as `ClusterIP`) | Application `microservices-demo`, which deployed `helm/microservices` with only the base `values.yaml` (stale image tag, database disabled) | Yes. The Application listed exactly these four resources and had no finalizer |
+| Deployment `nginx` and its `NodePort` Service | An early manual test, 11 days old | No |
+| Pod `dns-test` (status `Completed`) | An earlier DNS check | No |
+| Service `kubernetes` and ConfigMap `kube-root-ca.crt` | Created by Kubernetes in every cluster | Not applicable; **never to be deleted** |
+
+No Ingress and no other Application referenced any of these. The rest of the Applications deploy to `dev`, `stage`, `prod`, `database` and `monitoring`.
+
+### 21.3 Sequence and a decision by the user
+
+1. **First request:** the user asked to remove the `default` namespace leftovers. The assistant proposed to delete the `microservices-demo` Application together with its pods and services, plus `nginx` and `dns-test`. **The user declined that command twice**, giving the reason: *do not delete any microservice that is deployed on ArgoCD.* Nothing was deleted by that attempt.
+2. **Step 1, non-ArgoCD items only:** after confirming from the Application's resource list that `nginx` and `dns-test` were not managed by it, the `nginx` Deployment, the `nginx` Service and the `dns-test` pod were deleted. The `user-service` and `order-service` Deployments, Services and pods stayed, and `microservices-demo` stayed `Synced` and `Healthy`.
+3. **Step 2, retiring the Application:** the assistant explained that the remaining workloads belonged to `microservices-demo` and duplicated the environments, and offered to retire it if the user decided to. The user then explicitly agreed. The Application was deleted first, so that it could not recreate the pods. Because the Application had no finalizer, deleting it **did not** remove its resources, so the two Deployments and two Services were deleted explicitly. The pods went to `Terminating` and were gone shortly afterwards.
+
+The two steps follow the user's rule: nothing deployed through ArgoCD was removed until the user had chosen to retire it.
+
+### 21.4 Repository cleanup
+
+The manifest of the retired Application and a one-off patch file were removed from `main` (commit `e9de1b5`):
+
+| File removed | Reason |
+|---|---|
+| `argocd/application.yaml` | Defined `microservices-demo` (namespace `default`, base values). Left in the repo, anyone running `kubectl apply` on it would have recreated the Application |
+| `argocd/update-repo.json` | A one-off patch used to change the Application's repository URL; no longer needed |
+
+A search of the repository found no references to either file except the historical POC documents, which were left unchanged. The `production` branch still contains both files until `main` is next merged into it; they are not applied by anything. A leftover empty directory `argocd/apps/` on the workstation, created by the discarded restructure in Section 15.1, could not be removed by Git on Windows and is not tracked.
+
+### 21.5 Verification
+
+| Check | Result |
+|---|---|
+| Contents of `default` | Only the built-in Service `kubernetes` and ConfigMap `kube-root-ca.crt` |
+| ArgoCD Applications | `database`, `microservices-dev`, `microservices-stage`, `microservices-prod`, `monitoring-config`, `monitoring-stack` — all `Synced` and `Healthy` |
+| All pods (`kubectl get pods -A`) | 41 pods: 39 `Running` and 2 `Completed` (the one-off ingress admission jobs); none failing or pending |
+| Environments unaffected | dev (2 pods), stage (4), prod (6), database (2) and monitoring (6) kept running, with no new restarts |
+
+### 21.6 Notes
+
+- The `microservices-demo` Application used only the base values, where `database.enabled` is `false`. This is why the database chart change of Section 20.4 did not affect it, and also why it never connected to a database.
+- ArgoCD only deletes an Application's resources when the Application carries the `resources-finalizer.argocd.argoproj.io` finalizer. The retired Application had none, so cleaning up required deleting the resources separately.
+- POC-01 to POC-04 still describe the earlier layout, including `microservices-demo` and the two removed files. That is accurate for the time they were written and was not edited.
+- The unused `k8s/` folder of raw manifests (Section 5) was not touched.
+
+## 22. Conclusion
 
 POC-5 added monitoring, alerting and dashboards to the GitOps platform. Prometheus now scrapes ArgoCD, alert rules detect unhealthy or out-of-sync applications and unavailable components, Alertmanager sends email through credentials held in Kubernetes Secrets, and Grafana presents Kubernetes, Prometheus, Alertmanager and ArgoCD dashboards. The monitoring definitions are stored in Git and deployed by ArgoCD, with the exception of the two Application objects and the Secrets, which are applied by hand.
 
