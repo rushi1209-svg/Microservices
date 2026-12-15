@@ -18,6 +18,4 @@ database:
   user: app_prod
 
 rollout:
-  # Keep false until Gateway API CRDs, Kong and the Argo Rollouts controller
-  # (argocd/07, 08) are installed; otherwise the prod sync fails on unknown kinds.
-  enabled: false
+  enabled: true
