@@ -10,7 +10,7 @@
 
 POC-06 adds progressive delivery to production. In prod the shared Helm chart renders an Argo Rollouts `Rollout` instead of a plain `Deployment` (switched by `rollout.enabled`). A release moves 10 % → 50 % → 100 %, pausing at each step while an `AnalysisTemplate` queries Prometheus. If a check fails, Argo Rollouts aborts and returns all traffic to the stable version, and an email notification links to the failing metric.
 
-**Status of verification.** This POC was written as configuration only. `helm lint` / `helm template` could not be run on the authoring machine (helm.exe was blocked by an Application Control policy), and nothing was applied to a cluster. The manifests are unverified until rendered and synced. The pinned `argo-rollouts` chart version (`2.39.5`) and Gateway API plugin release (`v0.5.0`) were not checked against their registries.
+**Status of verification.** The authoring machine could not run Helm (helm.exe was blocked by an Application Control policy), so the chart was first checked on a second machine. The user reported that `helm lint` / render succeeded there; the exact commands, Helm version and output were not captured, and the rendered manifests were not reviewed in this session. Nothing has been applied to a cluster, so the Kubernetes/CRD schema validation, the Argo Rollouts controller, the Gateway API plugin and the Prometheus queries are still unverified. The pinned `argo-rollouts` chart version (`2.39.5`) and Gateway API plugin release (`v0.5.0`) were also not checked against their registries.
 
 ## 2. Scope versus the repository
 
@@ -50,7 +50,7 @@ The old `user-deployment.yaml` and `order-deployment.yaml` were removed; dev and
 
 ## 6. Verification plan
 
-1. `helm lint helm/microservices -f helm/microservices/values-03-prod.yaml` and `helm template` for prod and dev; confirm dev renders no Rollout/HTTPRoute.
+1. ~~`helm lint` and `helm template` for prod and dev~~ — reported passing on a second machine (see Section 1). Still to confirm: dev renders no Rollout/HTTPRoute, and a server-side dry-run (`helm template ... | kubectl apply --dry-run=server -f -`) against a cluster with the Argo Rollouts and Gateway API CRDs.
 2. Apply `argocd/07` and `08`; confirm the controller runs and loads the plugin.
 3. Promote a new image tag to `production`; watch `kubectl argo rollouts get rollout user-service -n prod -w` step through 10/50/100.
 4. Force a failure (e.g. an image returning 5xx); confirm the AnalysisRun fails, the Rollout aborts, HTTPRoute weights return to 100/0, and the email arrives.
