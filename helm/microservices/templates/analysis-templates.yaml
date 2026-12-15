@@ -1,0 +1,130 @@
+{{- if .Values.rollout.enabled }}
+{{- /*
+Prometheus-backed canary checks, one template per service type. Every template
+declares the same argument set so a Rollout step can pass one args block
+regardless of which template it names. A metric failing failureLimit times
+fails the AnalysisRun; Argo Rollouts then aborts and sends all traffic back to
+the stable version.
+*/}}
+{{- $prom := .Values.rollout.prometheusAddress }}
+---
+# HTTP APIs (NestJS behind Kong): canary traffic arrives through the weighted
+# HTTPRoute, so Kong's per-service metrics for the canary Service are the signal.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: http-canary
+spec:
+{{- include "microservices.analysisArgs" . }}
+  metrics:
+    - name: http-5xx-ratio
+      interval: 30s
+      count: 4
+      failureLimit: 1
+      successCondition: isNaN(result[0]) || result[0] <= {{`{{ args.max-5xx-ratio }}`}}
+      provider:
+        prometheus:
+          address: {{ $prom }}
+          query: |
+            (sum(rate(kong_http_requests_total{exported_service="{{`{{ args.kong-service }}`}}",code=~"5.."}[2m])) or vector(0))
+            /
+            clamp_min((sum(rate(kong_http_requests_total{exported_service="{{`{{ args.kong-service }}`}}"}[2m])) or vector(0)), 0.0001)
+    - name: http-p95-latency-ms
+      interval: 30s
+      count: 4
+      failureLimit: 1
+      # NaN means no canary traffic in the window yet: not a failure.
+      successCondition: isNaN(result[0]) || result[0] < {{`{{ args.p95-threshold-ms }}`}}
+      provider:
+        prometheus:
+          address: {{ $prom }}
+          query: |
+            histogram_quantile(0.95,
+              sum(rate(kong_request_latency_ms_bucket{exported_service="{{`{{ args.kong-service }}`}}"}[2m])) by (le))
+---
+# Kafka consumers (Go ingestion, case services): canary pods join the same
+# consumer group, so metrics are scoped to canary pods via the pod-template hash.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: kafka-consumer-canary
+spec:
+{{- include "microservices.analysisArgs" . }}
+  metrics:
+    - name: processing-error-ratio
+      interval: 30s
+      count: 4
+      failureLimit: 1
+      successCondition: isNaN(result[0]) || result[0] <= {{`{{ args.max-error-ratio }}`}}
+      provider:
+        prometheus:
+          address: {{ $prom }}
+          query: |
+            (sum(rate(consumer_messages_processed_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}",result="error"}[2m])) or vector(0))
+            /
+            clamp_min((sum(rate(consumer_messages_processed_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}"}[2m])) or vector(0)), 0.0001)
+    - name: dlq-rate
+      interval: 30s
+      count: 4
+      failureLimit: 1
+      successCondition: result[0] <= {{`{{ args.max-dlq-rate }}`}}
+      provider:
+        prometheus:
+          address: {{ $prom }}
+          query: |
+            sum(rate(consumer_dlq_messages_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}"}[2m])) or vector(0)
+    - name: consumer-lag
+      interval: 30s
+      count: 4
+      failureLimit: 1
+      # kafka-exporter metric; lag is per consumer group, shared by stable and canary.
+      successCondition: result[0] <= {{`{{ args.max-consumer-lag }}`}}
+      provider:
+        prometheus:
+          address: {{ $prom }}
+          query: |
+            sum(kafka_consumergroup_lag{consumergroup="{{`{{ args.service }}`}}"}) or vector(0)
+    - name: event-to-map-p95-seconds
+      interval: 30s
+      count: 4
+      failureLimit: 1
+      successCondition: isNaN(result[0]) || result[0] <= {{`{{ args.max-event-to-map-p95-s }}`}}
+      provider:
+        prometheus:
+          address: {{ $prom }}
+          query: |
+            histogram_quantile(0.95,
+              sum(rate(event_to_map_seconds_bucket{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}"}[2m])) by (le))
+---
+# WebSocket gateway: new pods take new connections, old ones drain.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: websocket-canary
+spec:
+{{- include "microservices.analysisArgs" . }}
+  metrics:
+    - name: connection-error-ratio
+      interval: 30s
+      count: 4
+      failureLimit: 1
+      successCondition: isNaN(result[0]) || result[0] <= {{`{{ args.max-ws-error-ratio }}`}}
+      provider:
+        prometheus:
+          address: {{ $prom }}
+          query: |
+            (sum(rate(ws_connection_errors_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}"}[2m])) or vector(0))
+            /
+            clamp_min((sum(rate(ws_connections_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}"}[2m])) or vector(0)), 0.0001)
+    - name: message-delivery-p95-ms
+      interval: 30s
+      count: 4
+      failureLimit: 1
+      successCondition: isNaN(result[0]) || result[0] <= {{`{{ args.max-ws-delivery-p95-ms }}`}}
+      provider:
+        prometheus:
+          address: {{ $prom }}
+          query: |
+            histogram_quantile(0.95,
+              sum(rate(ws_message_delivery_ms_bucket{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}"}[2m])) by (le))
+{{- end }}
