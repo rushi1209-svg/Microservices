@@ -1,0 +1,109 @@
+# Canary delivery for user-service: Rollout + stable/canary Services + weighted HTTPRoute.
+# Apply after 00-prerequisites (see README.md). Namespace: prod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-service
+  namespace: prod
+spec:
+  selector:
+    app: user-service
+  ports:
+    - {protocol: TCP, port: 80, targetPort: 3000}
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-service-canary
+  namespace: prod
+spec:
+  selector:
+    app: user-service
+  ports:
+    - {protocol: TCP, port: 80, targetPort: 3000}
+  type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: user-service
+  namespace: prod
+spec:
+  parentRefs:
+    - name: kong
+      namespace: kong
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /users}
+      backendRefs:
+        - {name: user-service, port: 80, weight: 100}
+        - {name: user-service-canary, port: 80, weight: 0}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: user-service
+  namespace: prod
+  annotations:
+    notifications.argoproj.io/subscribe.on-rollout-aborted.email: "you@example.com"  # set recipient
+spec:
+  replicas: 3
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: user-service
+  strategy:
+    canary:
+      stableService: user-service
+      canaryService: user-service-canary
+      dynamicStableScale: false
+      trafficRouting:
+        plugins:
+          argoproj-labs/gatewayAPI:
+            httpRoute: user-service
+            namespace: prod
+      steps:
+        - setWeight: 10
+        - pause: {duration: 1m}
+        - analysis:
+            templates:
+              - templateName: http-canary
+            args:
+              - {name: service, value: user-service}
+              - {name: kong-service, value: "prod.user-service-canary.80"}
+        - setWeight: 50
+        - pause: {duration: 1m}
+        - analysis:
+            templates:
+              - templateName: http-canary
+            args:
+              - {name: service, value: user-service}
+              - {name: kong-service, value: "prod.user-service-canary.80"}
+        - setWeight: 100
+        - pause: {duration: 1m}
+        - analysis:
+            templates:
+              - templateName: http-canary
+            args:
+              - {name: service, value: user-service}
+              - {name: kong-service, value: "prod.user-service-canary.80"}
+  template:
+    metadata:
+      labels:
+        app: user-service
+    spec:
+      containers:
+        - name: user-service
+          image: rushi1209/user_service:c5d6b924bc8d5dc1d9f3eb989890bc2a1feaf702
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+          env:
+            - {name: DB_HOST, value: postgres.database.svc.cluster.local}
+            - {name: DB_PORT, value: "5432"}
+            - {name: DB_NAME, value: appdb_prod}
+            - {name: DB_USER, value: app_prod}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: db-credentials, key: password}

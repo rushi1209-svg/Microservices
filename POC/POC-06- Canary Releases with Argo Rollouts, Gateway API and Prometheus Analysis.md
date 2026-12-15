@@ -55,3 +55,14 @@ The old `user-deployment.yaml` and `order-deployment.yaml` were removed; dev and
 3. Promote a new image tag to `production`; watch `kubectl argo rollouts get rollout user-service -n prod -w` step through 10/50/100.
 4. Force a failure (e.g. an image returning 5xx); confirm the AnalysisRun fails, the Rollout aborts, HTTPRoute weights return to 100/0, and the email arrives.
 5. Confirm a healthy release completes at 100 % without manual action.
+
+## 7. Rollout ordering and current state
+
+Prod auto-syncs from `main`, so `rollout.enabled: true` must not be set before the Rollout, HTTPRoute and AnalysisTemplate CRDs exist; the sync would fail on unknown kinds. `rollout.enabled` is therefore `false` in `values-03-prod.yaml` and prod renders plain Deployments.
+
+Enable it in this order:
+1. Install the Gateway API CRDs and Kong (Prometheus plugin enabled).
+2. Apply `argocd/07-argo-rollouts.yaml` and `argocd/08-rollouts-config.yaml`; create the notification Secret.
+3. Set `rollout.enabled: true` in `values-03-prod.yaml` and push.
+
+Plain-YAML equivalents of the prod canary resources are in `k8s/canary/` (not synced by Argo CD).
