@@ -21,6 +21,7 @@ The final observed state recorded during this work was:
 - Grafana `13.4.0` reported a healthy database, two data sources (Prometheus and Alertmanager) and 29 dashboards, including an `ArgoCD` dashboard.
 - A final `kubectl get pods -A` showed every pod `Running` or `Completed`.
 - A PostgreSQL database with a postgres-exporter was deployed through ArgoCD (the `database` Application). Prometheus reported `pg_up = 1`, four database alert rules were loaded, and Grafana ran SQL queries through a provisioned PostgreSQL data source, with a SQL dashboard (Section 19).
+- The User and Order services were then connected to PostgreSQL with a separate database per environment (`appdb_dev`, `appdb_stage`, `appdb_prod`). After the CI build and the DEV and STAGE rollouts, `/users` and `/orders` returned live rows in dev (24 orders) and stage (48 orders). Prod was not changed (Section 20).
 
 This document distinguishes executed and observed work from items that still require a separate check. In particular, receipt of the test email in a mailbox was not observable from the workstation and is listed as a verification item. The cause of an ApplicationSet controller crash loop discovered during the work was not diagnosed in this session, and is recorded as reported by the user.
 
@@ -37,6 +38,7 @@ The POC-5 objectives were to:
 7. Verify scraping, rule loading, notification delivery and dashboard availability against the running cluster.
 8. Record the problems encountered and the recovery steps performed.
 9. Add a PostgreSQL database, monitor it in Prometheus with an exporter, and make it queryable with SQL from Grafana (Section 19).
+10. Connect the User and Order services to the database, with an isolated database and read-only login for each environment (Section 20).
 
 ## 3. Project inventory and environment
 
@@ -513,6 +515,9 @@ Commits pushed to `main` in POC-5:
 | `27777eb` | Add the ArgoCD Grafana dashboard ConfigMap; enable ServerSideApply on `monitoring-config` |
 | `59f6ca7` | Rename `POC-O2` (letter O) to `POC-02` so the POC files sort numerically (documentation commit `9954fc0` added this POC-05 file) |
 | `6abc1ea` | Add PostgreSQL, postgres-exporter, the Grafana SQL data source, and database alerts and dashboard (Section 19) |
+| `0a5d7c7` | Document the PostgreSQL work in this POC (Section 19) |
+| `1caa628` | Connect the User and Order services to PostgreSQL with per-environment databases (Section 20) |
+| `5800baf`, `320ba94` | Created by the CI workflow, not by hand: update the DEV image tags to `1caa628`, then promote the same image to STAGE |
 
 Repository housekeeping performed:
 
@@ -563,6 +568,8 @@ The port-forward had ended with the Minikube restart. It must be restarted after
 - No credentials were committed; the repository was searched for the SMTP password and sender address before each push containing the template.
 - PostgreSQL (`appdb`) runs with 168 sample orders; Prometheus reports `pg_up = 1`; Grafana's PostgreSQL data source reports `Database Connection OK` and a SQL query through Grafana's query API returned the expected rows; the read-only role was confirmed unable to write (Section 19).
 
+- The User and Order services return data from PostgreSQL in dev and stage (24 and 48 orders respectively), CI built and promoted the new image, the per-environment databases and logins exist, and the isolation and read-only behaviour were confirmed in a throwaway PostgreSQL before deployment (Section 20).
+
 ### 18.2 Items to verify separately
 
 1. **Email receipt:** confirm in the mailbox (including spam) that the `TestAlert` message arrived. Only Alertmanager's send counters were verified.
@@ -576,7 +583,9 @@ The port-forward had ended with the Minikube restart. It must be restarted after
 9. **Leftover resources in the `default` namespace:** duplicate `user-service`, `order-service`, `nginx` and a finished `dns-test` pod remain from the older `microservices-demo` Application and first manual deployments.
 10. **Items from the project review (Section 5):** the Dockerfile, Helm chart, CI workflow and repository-layout recommendations were not implemented, and the microservices still expose no metrics.
 11. **Alert tuning:** the thresholds (15 minutes, 10 minutes, 5 minutes) and the 4-hour repeat interval are initial values. Review them against real usage.
-12. **Database items (Section 19):** the User and Order services do not use the new database yet; the database dashboard panels were verified through Grafana's API, not viewed in a browser; the four database alerts were loaded but never fired; and a production-grade setup would need backups and a decision on the single-replica, 1Gi design.
+12. **Database items (Sections 19 and 20):** the database dashboard panels were verified through Grafana's API, not viewed in a browser; the four database alerts were loaded but never fired; and a production-grade setup would need backups and a decision on the single-replica, 1Gi design.
+13. **Production rollout of the database connection:** `appdb_prod`, `app_prod` and the `db-credentials` Secret in namespace `prod` are ready, but prod still runs the old image and old chart. Promote by merging `main` into the `production` branch through the reviewed pull request, then verify `/users` and `/orders` in `prod`.
+14. **Grafana data source scope:** the Grafana PostgreSQL data source still points at the original demonstration database `appdb`, not at the per-environment databases. Add data sources for them if SQL dashboards on dev, stage or prod data are wanted.
 
 ## 19. PostgreSQL database and SQL querying from Grafana
 
@@ -711,13 +720,152 @@ The Application objects are applied by hand (see Section 13), so applying `04` w
 
 ### 19.9 Limitations
 
-- The User and Order services do **not** use this database; they still return hard-coded lists. Connecting them needs code changes in both services plus Helm values and a Secret for their database credentials.
+- At the time of this section the User and Order services did **not** use this database; they returned hard-coded lists. They were connected afterwards, to separate per-environment databases on the same server (Section 20). The `appdb` database described here remains the demonstration database used by Grafana.
 - The database is a single replica with a 1Gi volume and no backups, which is suitable only for this local demonstration.
 - The init script runs only on an empty volume. Changing the passwords in `postgres-credentials` later does not change the passwords of the existing roles; those would also need updating inside the database.
 - The dashboard panels and the four database alerts were verified through APIs and rule listings. The panels were not viewed in a browser and none of the alerts has fired.
 
-## 20. Conclusion
+## 20. Connecting the User and Order services to PostgreSQL
+
+### 20.1 Objective and decisions
+
+After the database was running, the User and Order services were connected to it. Two design decisions were made by the user:
+
+| Decision | Choice | Reason |
+|---|---|---|
+| Database per environment | **Separate database per environment** (`appdb_dev`, `appdb_stage`, `appdb_prod`) on the same server, each with its own login | A bug or test in dev cannot change production data |
+| Service behaviour | **Read-only** | `GET /users` and `GET /orders` read from PostgreSQL; there are no write endpoints |
+
+The services keep the original project layout (`User-service/`, `Order-service/`); no restructuring was done.
+
+### 20.2 Files changed
+
+| File | Change |
+|---|---|
+| `User-service/db.js`, `Order-service/db.js` | New. Lazily created `pg` connection pool configured from `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` (maximum 5 connections, 3 s connection timeout, 30 s idle timeout) |
+| `User-service/app.js`, `Order-service/app.js` | Routes query the database; new `/health` endpoint; clean shutdown |
+| `*/package.json`, `*/package-lock.json` | Dependency `pg` `^8.23.1` added |
+| `*/tests/*.test.js` | Rewritten to mock the database module |
+| `helm/microservices/templates/_helpers.tpl` | New `microservices.dbEnv` helper |
+| `helm/microservices/templates/user-deployment.yaml`, `order-deployment.yaml` | Include the helper after `imagePullPolicy` |
+| `helm/microservices/values.yaml` | New `database:` block, `enabled: false` by default |
+| `helm/microservices/values-01-dev.yaml`, `-02-stage.yaml`, `-03-prod.yaml` | Enable the database and set `name` and `user` for the environment |
+| `database/postgres.yaml` | New idempotent script `20-app-databases.sh` and three `APP_*_PASSWORD` environment variables on the StatefulSet |
+| `secrets-templates/README.md` | Commands for the new per-environment Secrets |
+
+### 20.3 Application changes
+
+- `GET /users` (User Service) runs `SELECT id, name FROM users ORDER BY id`.
+- `GET /orders` (Order Service) returns up to 100 rows with `id`, `userId`, `product`, `quantity`, `amount` (as a number) and `createdAt`.
+- `GET /health` runs `SELECT 1` and returns `{"status":"ok","database":"up"}`, or HTTP `503` with `{"status":"degraded","database":"down"}` when the database is unreachable.
+- A database error on a data route returns HTTP `500` with a generic message; the detail is logged, not returned to the client.
+- On `SIGTERM` or `SIGINT` the HTTP server is closed and the pool is ended, so rolling updates do not drop connections abruptly.
+- The Dockerfiles were not changed (they still use `node:18-alpine`); `pg` works with it.
+
+**No Node.js was installed on the workstation**, so Docker was used for the Node steps:
+
+- The lockfiles were updated with `npm install pg@^8 --package-lock-only` inside a `node:22-alpine` container. CI runs `npm ci`, which fails if `package.json` and the lockfile disagree, so a hand-edited `package.json` would have broken the pipeline.
+- The tests were run in a container from a copy of each service folder, with `npm ci` followed by `npm test`, so no `node_modules` were written into the project. Result: **5 tests passed in each service (10 in total)**.
+- The tests mock `../db`, so they verify the routes and error handling but do not connect to a real database. The first real end-to-end check happened after deployment (Section 20.7).
+
+### 20.4 Helm chart changes
+
+The helper adds the connection settings only when `database.enabled` is true:
+
+```yaml
+env:
+  - name: DB_HOST     # postgres.database.svc.cluster.local
+  - name: DB_PORT     # 5432
+  - name: DB_NAME     # appdb_dev | appdb_stage | appdb_prod
+  - name: DB_USER     # app_dev | app_stage | app_prod
+  - name: DB_PASSWORD
+    valueFrom:
+      secretKeyRef: { name: db-credentials, key: password }
+```
+
+`name` and `user` use `required`, so rendering fails with a clear message if the database is enabled without them. Because `enabled` defaults to `false`, the older `microservices-demo` Application in the `default` namespace, which uses only the base values, receives no DB environment variables and no missing-Secret errors.
+
+The CI workflow's tag-update script was reviewed against the new files. It only edits `tag:` lines under `userService` and `orderService`, and the new top-level `database:` key is ignored by it.
+
+The local Helm executable was blocked by a Windows application control policy, so the chart was rendered and linted with the `alpine/helm` image in Docker. The base-values render contained no `DB_` variables, the dev render contained the block above, and `helm lint` passed for all three environment values files.
+
+### 20.5 Per-environment databases
+
+The script `20-app-databases.sh` (in the `postgres-init` ConfigMap, mounted in `/docker-entrypoint-initdb.d/`) loops over `dev`, `stage` and `prod` and, for each:
+
+1. Creates the role `app_<env>` with the password from `APP_<ENV>_PASSWORD`, only if it does not exist.
+2. Creates the database `appdb_<env>` only if it does not exist.
+3. Creates the `users` and `orders` tables if missing, and seeds them only when empty. Seed sizes differ so the environments can be told apart: **24 orders in dev, 48 in stage, 168 in prod**.
+4. Revokes default access (`REVOKE ALL ... FROM PUBLIC`), then grants `CONNECT` on that database only, plus `USAGE` on the schema and `SELECT` on the tables.
+
+The script runs automatically on a first start with an empty volume. The existing volume already had data, so it was also run once by hand after the StatefulSet restarted.
+
+**Test before deployment.** The script was extracted from the manifest and run twice in a throwaway `postgres:17-alpine` container:
+
+| Check | Result |
+|---|---|
+| First and second run | Both succeeded; row counts stayed at 24, 48 and 168 (nothing duplicated) |
+| `app_dev` reading `appdb_dev` | 24 orders returned |
+| `app_dev` connecting to `appdb_prod` | `permission denied for database "appdb_prod"` |
+| `app_dev` running `DELETE FROM orders` | `permission denied for table orders` |
+
+### 20.6 Secrets
+
+No application password is stored in Git. The Secrets were created before the push because the StatefulSet and the service pods reference them:
+
+| Secret | Namespace | Content |
+|---|---|---|
+| `postgres-credentials` | `database` | Existing keys plus `app-dev-password`, `app-stage-password`, `app-prod-password` (random, 32 hex characters) |
+| `db-credentials` | `dev`, `stage`, `prod` | Key `password`: the matching login password for that environment |
+
+The password in each `db-credentials` was compared with the corresponding key in `postgres-credentials` and all three matched. Passwords were never printed. The commands are in `secrets-templates/README.md`.
+
+### 20.7 Deployment sequence and verification
+
+The changes were committed and pushed to `main` (commit `1caa628`).
+
+1. **CI** ran the tests, built both images and pushed them tagged with the commit SHA. The workflow then committed `5800baf` (DEV tag update) and `320ba94` (STAGE promotion of the same image).
+2. **ArgoCD `database` application** synced; the StatefulSet restarted once to receive the new password variables.
+3. **The setup script was run by hand** against the live server:
+
+   ```bash
+   kubectl -n database exec postgres-0 -- sh /docker-entrypoint-initdb.d/20-app-databases.sh
+   ```
+
+   Result: `appdb_dev` 2 users and 24 orders, `appdb_stage` 2 users and 48 orders, `appdb_prod` 2 users and 168 orders; roles `app_dev`, `app_stage`, `app_prod` exist; the original `appdb` still held 168 orders.
+4. **ArgoCD rolled out dev and stage.** Stage first received the chart change on the old image (about two minutes of rolling restarts with the deployments staying available), then the new image after CI updated the tag. Both Applications ended `Synced` and `Healthy`.
+
+Verification through port-forwards to the running services:
+
+| Check | Result |
+|---|---|
+| dev `user-service` `/health` | `{"status":"ok","database":"up"}` |
+| dev `user-service` `/users` | John and Alice |
+| dev `order-service` `/orders` | 24 orders, with `userId`, `product`, `quantity`, `amount` and `createdAt` |
+| stage `user-service` `/health` | `{"status":"ok","database":"up"}` |
+| stage `order-service` `/orders` | 48 orders |
+| Prometheus | `pg_up = 1`; 2 connections shortly afterwards |
+| Prod | Pods unchanged (running since before this change); the `production` branch contains no `database:` configuration |
+
+The dev and stage counts (24 and 48) match the seed sizes, which confirms each environment reads its own database.
+
+### 20.8 Issues encountered
+
+- **Git Bash path rewriting:** commands such as `docker exec ... sh /scripts/...` and `kubectl exec ... sh /docker-entrypoint-initdb.d/...` failed because Git Bash rewrote the Unix path to `C:/Program Files/Git/...`. The cause was the shell, not the database or script. Setting `MSYS_NO_PATHCONV=1` fixed it.
+- **Test harness environment:** the first throwaway-container runs failed with `role "root" does not exist`, because `docker exec` did not have `POSTGRES_USER` set the way the real pod does. Passing `POSTGRES_USER=postgres` fixed it.
+- **A mistake in a verification query:** a `pg_stat_activity` check used an aggregate inside `GROUP BY` and returned a SQL error; the corrected query returned nothing because the services open connections only per request and close them after 30 seconds idle. The successful `/users` and `/orders` calls are the proof that the connection works.
+
+### 20.9 Limitations
+
+- All three environment databases share one PostgreSQL server (single replica, 1Gi volume, no backups). Separate databases isolate data and logins, but not capacity or availability.
+- The services are read-only; there is no way to create or change orders through them.
+- The services have no Kubernetes liveness or readiness probes; `/health` exists but is not wired into the Helm chart.
+- No NetworkPolicy restricts which namespaces can reach PostgreSQL, and connections are not encrypted (`sslmode=disable` in the exporter and the Grafana data source; the services' connection pool does not enable TLS either).
+- Prod has not been promoted (Section 18.2, item 13).
+- The original `appdb` database is still used by Grafana and the exporter and is not used by the services.
+
+## 21. Conclusion
 
 POC-5 added monitoring, alerting and dashboards to the GitOps platform. Prometheus now scrapes ArgoCD, alert rules detect unhealthy or out-of-sync applications and unavailable components, Alertmanager sends email through credentials held in Kubernetes Secrets, and Grafana presents Kubernetes, Prometheus, Alertmanager and ArgoCD dashboards. The monitoring definitions are stored in Git and deployed by ArgoCD, with the exception of the two Application objects and the Secrets, which are applied by hand.
 
-The work also exposed and resolved several operational problems: alert rules not selected by Prometheus, Helm value changes that did not reach the cluster because the Application object is not GitOps-managed, and a Minikube memory cap that made Grafana and the control plane unstable. It also surfaced a crash-looping ApplicationSet controller that the new alert detected. A PostgreSQL database with an exporter was added afterwards, so Prometheus tracks the database's health and Grafana can run SQL against it through a read-only data source (Section 19). The remaining work is operational: confirm email delivery, rotate the exposed app password and change the Grafana password, make the memory increase permanent, decide on an app-of-apps for the Application objects, and extend monitoring to the microservices themselves.
+The work also exposed and resolved several operational problems: alert rules not selected by Prometheus, Helm value changes that did not reach the cluster because the Application object is not GitOps-managed, and a Minikube memory cap that made Grafana and the control plane unstable. It also surfaced a crash-looping ApplicationSet controller that the new alert detected. A PostgreSQL database with an exporter was added afterwards, so Prometheus tracks the database's health and Grafana can run SQL against it through a read-only data source (Section 19). Finally, the User and Order services were connected to the database, with an isolated database and read-only login per environment, and verified in dev and stage after CI built and promoted the new image (Section 20); prod is ready but not yet promoted. The remaining work is operational: confirm email delivery, rotate the exposed app password and change the Grafana password, make the memory increase permanent, decide on an app-of-apps for the Application objects, and extend monitoring to the microservices themselves.
