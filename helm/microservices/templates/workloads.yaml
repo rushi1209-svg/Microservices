@@ -51,7 +51,7 @@ spec:
               - name: service
                 value: {{ $name }}
               - name: kong-service
-                value: {{ printf "%s.%s-canary.%v" $.Release.Namespace $name $svc.service.port | quote }}
+                value: {{ printf "httproute.%s.%s.0" $.Release.Namespace $name | quote }}
               - name: canary-hash
                 valueFrom:
                   podTemplateHashValue: Latest
