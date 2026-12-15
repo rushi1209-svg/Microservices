@@ -21,7 +21,7 @@ The final observed state recorded during this work was:
 - Grafana `13.4.0` reported a healthy database, two data sources (Prometheus and Alertmanager) and 29 dashboards, including an `ArgoCD` dashboard.
 - A final `kubectl get pods -A` showed every pod `Running` or `Completed`.
 - A PostgreSQL database with a postgres-exporter was deployed through ArgoCD (the `database` Application). Prometheus reported `pg_up = 1`, four database alert rules were loaded, and Grafana ran SQL queries through a provisioned PostgreSQL data source, with a SQL dashboard (Section 19).
-- The User and Order services were then connected to PostgreSQL with a separate database per environment (`appdb_dev`, `appdb_stage`, `appdb_prod`). After the CI build and the DEV and STAGE rollouts, `/users` and `/orders` returned live rows in dev (24 orders) and stage (48 orders). Prod was not changed (Section 20).
+- The User and Order services were then connected to PostgreSQL with a separate database per environment (`appdb_dev`, `appdb_stage`, `appdb_prod`). After the CI build and the DEV and STAGE rollouts, `/users` and `/orders` returned live rows in dev (24 orders) and stage (48 orders). The same image was then promoted to production through a reviewed pull request into the `production` branch, and the prod pods were verified against `appdb_prod` (Sections 20.10 and 20.11).
 
 This document distinguishes executed and observed work from items that still require a separate check. In particular, receipt of the test email in a mailbox was not observable from the workstation and is listed as a verification item. The cause of an ApplicationSet controller crash loop discovered during the work was not diagnosed in this session, and is recorded as reported by the user.
 
@@ -518,6 +518,9 @@ Commits pushed to `main` in POC-5:
 | `0a5d7c7` | Document the PostgreSQL work in this POC (Section 19) |
 | `1caa628` | Connect the User and Order services to PostgreSQL with per-environment databases (Section 20) |
 | `5800baf`, `320ba94` | Created by the CI workflow, not by hand: update the DEV image tags to `1caa628`, then promote the same image to STAGE |
+| `6c5cc64` | Document the service connection in this POC (Section 20) |
+| `eb00389` | On branch `promote-db-to-prod`: merge `main` into `production`'s history and set the prod image tags to `1caa628` (Section 20.10) |
+| `7f93bdb` | Tip of `production` after the pull request was merged (Section 20.10) |
 
 Repository housekeeping performed:
 
@@ -569,6 +572,7 @@ The port-forward had ended with the Minikube restart. It must be restarted after
 - PostgreSQL (`appdb`) runs with 168 sample orders; Prometheus reports `pg_up = 1`; Grafana's PostgreSQL data source reports `Database Connection OK` and a SQL query through Grafana's query API returned the expected rows; the read-only role was confirmed unable to write (Section 19).
 
 - The User and Order services return data from PostgreSQL in dev and stage (24 and 48 orders respectively), CI built and promoted the new image, the per-environment databases and logins exist, and the isolation and read-only behaviour were confirmed in a throwaway PostgreSQL before deployment (Section 20).
+- The same image was promoted to production through a pull request into the `production` branch. All six prod pods run image `1caa628`, `microservices-prod` is `Synced` and `Healthy`, and the prod endpoints returned data from `appdb_prod` (Sections 20.10 and 20.11).
 
 ### 18.2 Items to verify separately
 
@@ -584,7 +588,7 @@ The port-forward had ended with the Minikube restart. It must be restarted after
 10. **Items from the project review (Section 5):** the Dockerfile, Helm chart, CI workflow and repository-layout recommendations were not implemented, and the microservices still expose no metrics.
 11. **Alert tuning:** the thresholds (15 minutes, 10 minutes, 5 minutes) and the 4-hour repeat interval are initial values. Review them against real usage.
 12. **Database items (Sections 19 and 20):** the database dashboard panels were verified through Grafana's API, not viewed in a browser; the four database alerts were loaded but never fired; and a production-grade setup would need backups and a decision on the single-replica, 1Gi design.
-13. **Production rollout of the database connection:** `appdb_prod`, `app_prod` and the `db-credentials` Secret in namespace `prod` are ready, but prod still runs the old image and old chart. Promote by merging `main` into the `production` branch through the reviewed pull request, then verify `/users` and `/orders` in `prod`.
+13. **Production depends on a single database pod:** prod now reads `appdb_prod` from the same single-replica PostgreSQL (1Gi, no backups) as dev and stage. If that pod is down, `/users` and `/orders` return HTTP 500 and `/health` returns 503. Add backups and decide on high availability before relying on it beyond this demonstration. Also confirm the exact GitHub rule that required the pull request into `production` (see POC-04, Section 13.2); it was not shown in the command outputs.
 14. **Grafana data source scope:** the Grafana PostgreSQL data source still points at the original demonstration database `appdb`, not at the per-environment databases. Add data sources for them if SQL dashboards on dev, stage or prod data are wanted.
 
 ## 19. PostgreSQL database and SQL querying from Grafana
@@ -845,7 +849,7 @@ Verification through port-forwards to the running services:
 | stage `user-service` `/health` | `{"status":"ok","database":"up"}` |
 | stage `order-service` `/orders` | 48 orders |
 | Prometheus | `pg_up = 1`; 2 connections shortly afterwards |
-| Prod | Pods unchanged (running since before this change); the `production` branch contains no `database:` configuration |
+| Prod (at this stage) | Pods unchanged (running since before this change); the `production` branch contained no `database:` configuration. Prod was promoted afterwards (Section 20.10) |
 
 The dev and stage counts (24 and 48) match the seed sizes, which confirms each environment reads its own database.
 
@@ -861,11 +865,70 @@ The dev and stage counts (24 and 48) match the seed sizes, which confirms each e
 - The services are read-only; there is no way to create or change orders through them.
 - The services have no Kubernetes liveness or readiness probes; `/health` exists but is not wired into the Helm chart.
 - No NetworkPolicy restricts which namespaces can reach PostgreSQL, and connections are not encrypted (`sslmode=disable` in the exporter and the Grafana data source; the services' connection pool does not enable TLS either).
-- Prod has not been promoted (Section 18.2, item 13).
+- Prod now shares the same single PostgreSQL server as dev and stage (Section 18.2, item 13).
 - The original `appdb` database is still used by Grafana and the exporter and is not used by the services.
+
+### 20.10 Promotion to production
+
+Dev and stage follow `main` and are updated by CI. Prod follows the separate `production` branch (`argocd/03-microservices-prod.yaml`, `targetRevision: production`), so it only changes when a reviewed pull request is merged into that branch. The promotion followed that process (see POC-04, Sections 7.4 and 8): the change was prepared on a branch and pushed, and the user reported the pull request into `production` as merged. The GitHub CLI was not installed on the workstation, so the pull request was handled by the user in GitHub, not by the assistant; its number, reviewers and any required checks were not shown in the command outputs and are not recorded here. **Nothing was pushed directly to `production`.**
+
+**Starting point.** `production` was 23 commits behind `main` and 9 commits ahead of it (its own earlier pull-request merges). Prod was running image `34b80bf` without any database configuration.
+
+**Preparation.**
+
+1. A branch `promote-db-to-prod` was created from `origin/production`.
+2. `origin/main` was merged into it without committing (`git merge --no-commit --no-ff origin/main`), which brought in the database-connected services, the chart changes, the `database/`, `monitoring/` and `secrets-templates/` folders, and the POC documents (35 files in the difference, mostly new files).
+3. Conflicts occurred in three files only, the Helm values files, because CI and earlier prod promotions both edit the image tags:
+
+| File | Resolution |
+|---|---|
+| `values-01-dev.yaml` | Took `main`'s version (the CI-managed DEV tag `1caa628` and the dev database block) |
+| `values-02-stage.yaml` | Took `main`'s version (the CI-managed STAGE tag `1caa628` and the stage database block) |
+| `values-03-prod.yaml` | Written by hand: both services set to the exact image verified in stage, `1caa62841452de9ddc66da1156381ef2261a10ee`, with 3 replicas each and `database: { enabled: true, name: appdb_prod, user: app_prod }` |
+
+   `main` had carried a different, older order-service tag (`c5d6b92…`) in the prod file. It was deliberately **not** used; prod receives the same image for both services that was tested in stage.
+
+4. The repository was checked for leftover conflict markers (none), and the prod Application file was confirmed unchanged from `production` (it still tracks `production`).
+5. The chart was rendered and linted with the prod values using `alpine/helm` in Docker. The render showed both images at `1caa628`, `replicas: 3`, `DB_NAME=appdb_prod` and `DB_USER=app_prod`, and `helm lint` passed.
+6. The merge was committed (`eb00389`) and pushed as the branch `promote-db-to-prod`, and the pull request link was given to the user.
+
+**Prerequisites already in place.** The database `appdb_prod`, the login `app_prod` and the Secret `db-credentials` in namespace `prod` had been created earlier (Sections 20.5 and 20.6), so the new pods could start as soon as the merge was synced.
+
+### 20.11 Production rollout and verification
+
+After the pull request was merged, `production` was at `7f93bdb` and contained `eb00389`. A first fetch run immediately after the user reported the merge still showed the old `production` tip (`309e746`) and the prod pods unchanged; a second fetch a moment later showed `7f93bdb`. This was a timing delay, not a failed merge. ArgoCD was then given a hard refresh and rolled the Deployments forward with a rolling update, so the old pods kept serving until the new ones were ready.
+
+| Check | Result |
+|---|---|
+| `values-03-prod.yaml` on `production` | Both tags `1caa62841452de9ddc66da1156381ef2261a10ee`; `name: appdb_prod`, `user: app_prod` |
+| ArgoCD `microservices-prod` | `Synced` and `Healthy` |
+| Pods in `prod` | 3 `user-service` and 3 `order-service`, all ready on image `1caa628`, 0 restarts (previously `34b80bf`) |
+| Prod pod environment | `DB_HOST=postgres.database.svc.cluster.local`, `DB_NAME=appdb_prod`, `DB_USER=app_prod` |
+| `user-service` `/health` | `{"status":"ok","database":"up"}`, HTTP 200 |
+| `user-service` `/users` | John and Alice, HTTP 200 |
+| `order-service` `/health` | `{"status":"ok","database":"up"}`, HTTP 200 |
+| `order-service` `/orders` | 100 orders returned |
+| PostgreSQL connections | `app_prod` held 2 connections to `appdb_prod` |
+| All ArgoCD Applications | `database`, `microservices-demo`, `-dev`, `-stage`, `-prod`, `monitoring-config` and `monitoring-stack` all `Synced` and `Healthy` |
+
+**About the 100.** `appdb_prod` holds 168 orders, but `GET /orders` returns at most 100 (`LIMIT 100` in the query), so 100 is the expected result, not a missing data problem.
+
+The three environments now run the same image against their own database:
+
+| Environment | Branch | Database | Seeded orders |
+|---|---|---|---|
+| dev | `main` | `appdb_dev` | 24 |
+| stage | `main` | `appdb_stage` | 48 |
+| prod | `production` | `appdb_prod` | 168 |
+
+**Behaviour change in prod.** The previous prod pods did not use a database. After this promotion prod depends on PostgreSQL: if the database is unreachable, `/users` and `/orders` return HTTP 500 and `/health` returns HTTP 503.
+
+**Rollback.** Revert the merge commit on the `production` branch through a pull request, or set the two prod tags in `values-03-prod.yaml` back to `34b80bf6cbe8d2ecc3e8259df704cafb447eabc1`. The database settings are off by default in the chart, so the older image would not need them. The prod database and Secret can stay in place.
+
+**Housekeeping.** The branch `promote-db-to-prod` exists locally and on GitHub after the merge and can be deleted. It was not removed as part of this work.
 
 ## 21. Conclusion
 
 POC-5 added monitoring, alerting and dashboards to the GitOps platform. Prometheus now scrapes ArgoCD, alert rules detect unhealthy or out-of-sync applications and unavailable components, Alertmanager sends email through credentials held in Kubernetes Secrets, and Grafana presents Kubernetes, Prometheus, Alertmanager and ArgoCD dashboards. The monitoring definitions are stored in Git and deployed by ArgoCD, with the exception of the two Application objects and the Secrets, which are applied by hand.
 
-The work also exposed and resolved several operational problems: alert rules not selected by Prometheus, Helm value changes that did not reach the cluster because the Application object is not GitOps-managed, and a Minikube memory cap that made Grafana and the control plane unstable. It also surfaced a crash-looping ApplicationSet controller that the new alert detected. A PostgreSQL database with an exporter was added afterwards, so Prometheus tracks the database's health and Grafana can run SQL against it through a read-only data source (Section 19). Finally, the User and Order services were connected to the database, with an isolated database and read-only login per environment, and verified in dev and stage after CI built and promoted the new image (Section 20); prod is ready but not yet promoted. The remaining work is operational: confirm email delivery, rotate the exposed app password and change the Grafana password, make the memory increase permanent, decide on an app-of-apps for the Application objects, and extend monitoring to the microservices themselves.
+The work also exposed and resolved several operational problems: alert rules not selected by Prometheus, Helm value changes that did not reach the cluster because the Application object is not GitOps-managed, and a Minikube memory cap that made Grafana and the control plane unstable. It also surfaced a crash-looping ApplicationSet controller that the new alert detected. A PostgreSQL database with an exporter was added afterwards, so Prometheus tracks the database's health and Grafana can run SQL against it through a read-only data source (Section 19). Finally, the User and Order services were connected to the database, with an isolated database and read-only login per environment, and verified in dev and stage after CI built and promoted the new image (Section 20). The same image was then promoted to production through a reviewed pull request and verified there (Sections 20.10 and 20.11). The remaining work is operational: confirm email delivery, rotate the exposed app password and change the Grafana password, make the memory increase permanent, decide on an app-of-apps for the Application objects, and extend monitoring to the microservices themselves.
