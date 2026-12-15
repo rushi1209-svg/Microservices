@@ -14,6 +14,11 @@ userService:
     port: 80
     targetPort: 3000
 
+  rollout:
+    pathPrefix: /users
+    analysis:
+      template: http-canary
+
 orderService:
   replicaCount: 2
 
@@ -29,6 +34,11 @@ orderService:
     port: 80
     targetPort: 3001
 
+  rollout:
+    pathPrefix: /orders
+    analysis:
+      template: http-canary
+
 # PostgreSQL connection. Disabled by default; the per-environment values files
 # enable it and set the database name and user. The password is read from the
 # Secret named below (create it in the environment's namespace).
@@ -40,3 +50,30 @@ database:
   user: ""
   secretName: db-credentials
   secretKey: password
+
+# Progressive delivery with Argo Rollouts. When enabled, the services are
+# Rollouts (canary via Gateway API + Kong) instead of plain Deployments.
+rollout:
+  enabled: false
+  steps: [10, 50, 100]
+  pauseDuration: 1m
+  prometheusAddress: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
+  # Dashboards target: p95 < 300 ms.
+  p95ThresholdMs: 300
+  max5xxRatio: 0.01
+  gateway:
+    name: kong
+    namespace: kong
+    hostnames: []
+  singletonCheckDelaySeconds: 60
+  # Recipient of "rollout aborted" notifications (SMTP set up in argocd/07).
+  notifyEmail: ""
+
+# Single-replica singletons (reconciler, scheduler): Recreate strategy plus a
+# PostSync check. Empty until such services exist. Example:
+# singletons:
+#   reconciler:
+#     image: {repository: example/reconciler, tag: abc}
+#     postDeployCheck:
+#       query: 'min(up{job="reconciler"})'
+singletons: {}

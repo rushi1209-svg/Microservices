@@ -1,0 +1,177 @@
+{{- /*
+One workload per service. With rollout.enabled=false (dev/stage) this renders
+the plain Deployment exactly as before; with rollout.enabled=true (prod) it
+renders an Argo Rollouts Rollout doing a 10% -> 50% -> 100% canary, plus the
+canary Service and the weighted Gateway API HTTPRoute that shifts traffic.
+*/}}
+{{- $services := dict "user-service" .Values.userService "order-service" .Values.orderService }}
+{{- range $name, $svc := $services }}
+---
+{{- if $.Values.rollout.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+{{- else }}
+apiVersion: apps/v1
+kind: Deployment
+{{- end }}
+metadata:
+  name: {{ $name }}
+  {{- if $.Values.rollout.enabled }}
+  annotations:
+    notifications.argoproj.io/subscribe.on-rollout-aborted.email: {{ $.Values.rollout.notifyEmail | quote }}
+  {{- end }}
+spec:
+  replicas: {{ $svc.replicaCount }}
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  {{- if $.Values.rollout.enabled }}
+  revisionHistoryLimit: 3
+  strategy:
+    canary:
+      stableService: {{ $name }}
+      canaryService: {{ $name }}-canary
+      # Keep stable pods up while the canary is receiving traffic so an abort
+      # returns 100% to stable instantly.
+      dynamicStableScale: false
+      trafficRouting:
+        plugins:
+          argoproj-labs/gatewayAPI:
+            httpRoute: {{ $name }}
+            namespace: {{ $.Release.Namespace }}
+      steps:
+        {{- range $weight := $.Values.rollout.steps }}
+        - setWeight: {{ $weight }}
+        - pause:
+            duration: {{ $.Values.rollout.pauseDuration }}
+        - analysis:
+            templates:
+              - templateName: {{ $svc.rollout.analysis.template }}
+            args:
+              - name: service
+                value: {{ $name }}
+              - name: kong-service
+                value: {{ printf "%s.%s-canary.%v" $.Release.Namespace $name $svc.service.port | quote }}
+              - name: canary-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
+              - name: p95-threshold-ms
+                value: {{ $svc.rollout.analysis.p95ThresholdMs | default $.Values.rollout.p95ThresholdMs | quote }}
+              - name: max-5xx-ratio
+                value: {{ $svc.rollout.analysis.max5xxRatio | default $.Values.rollout.max5xxRatio | quote }}
+        {{- end }}
+  {{- else }}
+  {{- if $svc.strategy }}
+  strategy:
+    type: {{ $svc.strategy }}
+  {{- end }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+    spec:
+      containers:
+        - name: {{ $name }}
+          image: "{{ $svc.image.repository }}:{{ $svc.image.tag }}"
+          imagePullPolicy: {{ $svc.image.pullPolicy }}
+          {{- include "microservices.dbEnv" $ | nindent 10 }}
+          ports:
+            - containerPort: {{ $svc.containerPort }}
+{{- if $.Values.rollout.enabled }}
+---
+# Canary Service: Argo Rollouts pins its selector to the canary ReplicaSet.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-canary
+spec:
+  selector:
+    app: {{ $name }}
+  ports:
+    - protocol: TCP
+      port: {{ $svc.service.port }}
+      targetPort: {{ $svc.service.targetPort }}
+  type: ClusterIP
+---
+# Weighted route. Argo Rollouts (Gateway API plugin) rewrites the two weights
+# at each canary step; Kong receives the route through its Gateway API support.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}
+spec:
+  parentRefs:
+    - name: {{ $.Values.rollout.gateway.name }}
+      namespace: {{ $.Values.rollout.gateway.namespace }}
+  {{- with $.Values.rollout.gateway.hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ $svc.rollout.pathPrefix }}
+      backendRefs:
+        - name: {{ $name }}
+          port: {{ $svc.service.port }}
+          weight: 100
+        - name: {{ $name }}-canary
+          port: {{ $svc.service.port }}
+          weight: 0
+{{- end }}
+{{- end }}
+
+{{- /* Single-replica singletons (reconciler, scheduler): Recreate + post-deploy check. */}}
+{{- range $name, $s := .Values.singletons }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+    spec:
+      containers:
+        - name: {{ $name }}
+          image: "{{ $s.image.repository }}:{{ $s.image.tag }}"
+          imagePullPolicy: {{ $s.image.pullPolicy | default "IfNotPresent" }}
+          {{- include "microservices.dbEnv" $ | nindent 10 }}
+---
+# Argo CD PostSync hook: fails the sync (and notifies) if the singleton is not
+# healthy after the Recreate rollout, as judged by Prometheus.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-post-deploy-check
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: check
+          image: curlimages/curl:8.10.1
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              sleep {{ $.Values.rollout.singletonCheckDelaySeconds }}
+              q='{{ $s.postDeployCheck.query }}'
+              r=$(curl -sfG --data-urlencode "query=$q" {{ $.Values.rollout.prometheusAddress }}/api/v1/query) || exit 1
+              echo "$r"
+              # Query must return a non-empty vector whose value is 1 (healthy).
+              echo "$r" | grep -q '"value":\[[0-9.]*,"1"\]'
+{{- end }}
