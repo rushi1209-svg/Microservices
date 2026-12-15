@@ -3,7 +3,7 @@ userService:
 
   image:
     repository: rushi1209/user_service
-    tag: "f90d15ddb4d80ca9eb693b580854aed284b50b1b"
+    tag: "1caa62841452de9ddc66da1156381ef2261a10ee"
     pullPolicy: IfNotPresent
 
 orderService:
@@ -11,5 +11,10 @@ orderService:
 
   image:
     repository: rushi1209/order-service
-    tag: "f90d15ddb4d80ca9eb693b580854aed284b50b1b"
+    tag: "1caa62841452de9ddc66da1156381ef2261a10ee"
     pullPolicy: IfNotPresent
+
+database:
+  enabled: true
+  name: appdb_dev
+  user: app_dev

@@ -17,5 +17,6 @@ spec:
         - name: order-service
           image: "{{ .Values.orderService.image.repository }}:{{ .Values.orderService.image.tag }}"
           imagePullPolicy: {{ .Values.orderService.image.pullPolicy }}
+          {{- include "microservices.dbEnv" . | nindent 10 }}
           ports:
             - containerPort: {{ .Values.orderService.containerPort }}

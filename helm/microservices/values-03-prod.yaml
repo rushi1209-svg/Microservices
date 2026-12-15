@@ -2,12 +2,17 @@ userService:
   replicaCount: 3
   image:
     repository: rushi1209/user_service
-    tag: "34b80bf6cbe8d2ecc3e8259df704cafb447eabc1"
+    tag: "1caa62841452de9ddc66da1156381ef2261a10ee"
     pullPolicy: IfNotPresent
 
 orderService:
   replicaCount: 3
   image:
     repository: rushi1209/order-service
-    tag: "34b80bf6cbe8d2ecc3e8259df704cafb447eabc1"
+    tag: "1caa62841452de9ddc66da1156381ef2261a10ee"
     pullPolicy: IfNotPresent
+
+database:
+  enabled: true
+  name: appdb_prod
+  user: app_prod

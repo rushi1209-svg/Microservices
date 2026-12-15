@@ -1,0 +1,152 @@
+
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+
+metadata:
+  name: monitoring-stack
+  namespace: argocd
+
+spec:
+  project: default
+
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: "95.0.0"
+
+    helm:
+      releaseName: monitoring
+      values: |
+        grafana:
+          enabled: true
+          # Admin credentials come from a Secret created out-of-band
+          # (see secrets-templates/README.md) so nothing sensitive is in Git.
+          admin:
+            existingSecret: grafana-admin
+            userKey: admin-user
+            passwordKey: admin-password
+          ingress:
+            enabled: true
+            ingressClassName: nginx
+            hosts:
+              - grafana.local
+            path: /
+          persistence:
+            enabled: true
+            size: 1Gi
+          # Don't download the bundled plugins at startup (slow, needs internet).
+          env:
+            GF_PLUGINS_PREINSTALL_DISABLED: "true"
+          # Read-only DB password for the SQL data source, from a Secret
+          # created out-of-band (see secrets-templates/README.md).
+          envValueFrom:
+            PG_GRAFANA_PASSWORD:
+              secretKeyRef:
+                name: grafana-postgres
+                key: password
+          additionalDataSources:
+            - name: PostgreSQL
+              uid: postgres
+              type: grafana-postgresql-datasource
+              access: proxy
+              url: postgres.database.svc.cluster.local:5432
+              user: grafana_ro
+              jsonData:
+                database: appdb
+                sslmode: disable
+                postgresVersion: 1700
+              secureJsonData:
+                password: $PG_GRAFANA_PASSWORD
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 120
+            timeoutSeconds: 30
+            failureThreshold: 10
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 30
+            periodSeconds: 10
+
+        prometheus:
+          enabled: true
+          prometheusSpec:
+            replicas: 1
+            retention: 3d
+            retentionSize: "3GB"
+            scrapeInterval: 30s
+
+            serviceMonitorSelectorNilUsesHelmValues: false
+            serviceMonitorNamespaceSelector: {}
+            podMonitorSelectorNilUsesHelmValues: false
+            podMonitorNamespaceSelector: {}
+
+            resources:
+              requests:
+                cpu: 200m
+                memory: 512Mi
+              limits:
+                cpu: "1"
+                memory: 1Gi
+
+            storageSpec:
+              volumeClaimTemplate:
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  resources:
+                    requests:
+                      storage: 5Gi
+
+        alertmanager:
+          enabled: true
+          alertmanagerSpec:
+            replicas: 1
+            # Full Alertmanager config (incl. SMTP password) lives in this
+            # Secret, created out-of-band. Key must be "alertmanager.yaml".
+            configSecret: alertmanager-config
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                cpu: 200m
+                memory: 256Mi
+
+        prometheusOperator:
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+
+        kubeStateMetrics:
+          enabled: true
+
+        nodeExporter:
+          enabled: true
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
