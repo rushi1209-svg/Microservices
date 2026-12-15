@@ -18,9 +18,9 @@ spec:
         prometheus:
           address: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
           query: |
-            (sum(rate(kong_http_requests_total{service="{{ args.kong-service }}",code=~"5.."}[2m])) or vector(0))
+            (sum(rate(kong_http_requests_total{exported_service="{{ args.kong-service }}",code=~"5.."}[2m])) or vector(0))
             /
-            (sum(rate(kong_http_requests_total{service="{{ args.kong-service }}"}[2m])) > 0)
+            (sum(rate(kong_http_requests_total{exported_service="{{ args.kong-service }}"}[2m])) > 0)
     - name: http-p95-latency-ms
       interval: 30s
       count: 4
@@ -31,4 +31,4 @@ spec:
           address: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
           query: |
             histogram_quantile(0.95,
-              sum(rate(kong_request_latency_ms_bucket{service="{{ args.kong-service }}"}[2m])) by (le))
+              sum(rate(kong_request_latency_ms_bucket{exported_service="{{ args.kong-service }}"}[2m])) by (le))

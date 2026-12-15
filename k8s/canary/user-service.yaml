@@ -71,7 +71,7 @@ spec:
               - templateName: http-canary
             args:
               - {name: service, value: user-service}
-              - {name: kong-service, value: "prod.user-service-canary.80"}
+              - {name: kong-service, value: "httproute.prod.user-service.0"}
         - setWeight: 50
         - pause: {duration: 1m}
         - analysis:
@@ -79,7 +79,7 @@ spec:
               - templateName: http-canary
             args:
               - {name: service, value: user-service}
-              - {name: kong-service, value: "prod.user-service-canary.80"}
+              - {name: kong-service, value: "httproute.prod.user-service.0"}
         - setWeight: 100
         - pause: {duration: 1m}
         - analysis:
@@ -87,7 +87,7 @@ spec:
               - templateName: http-canary
             args:
               - {name: service, value: user-service}
-              - {name: kong-service, value: "prod.user-service-canary.80"}
+              - {name: kong-service, value: "httproute.prod.user-service.0"}
   template:
     metadata:
       labels:

@@ -6,6 +6,8 @@ userService:
     pullPolicy: IfNotPresent
 
 orderService:
+  service:
+    type: ClusterIP   # reach it through Kong (HTTPRoute /orders); no direct NodePort
   replicaCount: 3
   image:
     repository: rushi1209/order-service

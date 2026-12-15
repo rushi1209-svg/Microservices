@@ -46,7 +46,7 @@ The old `user-deployment.yaml` and `order-deployment.yaml` were removed; dev and
 2. Secret `argo-rollouts-notification-secret` with `email-username` and `email-password`.
 3. `rollout.notifyEmail` set (empty by default) and the placeholder `prometheus.local` host in the notification replaced.
 4. Real metric names for the Kafka/WebSocket templates (current names are placeholders).
-5. The Express apps expose no metrics, so HTTP checks rely on Kong's `kong_http_requests_total` and `kong_request_latency_ms_bucket`; the Kong service label is assumed to be `<namespace>.<service>-canary.<port>`.
+5. The Express apps expose no metrics, so HTTP checks rely on Kong's `kong_http_requests_total` and `kong_request_latency_ms_bucket`; the Kong service label is `exported_service="httproute.<namespace>.<route>.0"` (route-level: Kong does not split metrics per backend, so stable and canary are combined; at 10 % weight a failing canary still breaches the thresholds).
 
 ## 6. Verification plan
 

@@ -26,9 +26,9 @@ spec:
         prometheus:
           address: {{ $prom }}
           query: |
-            (sum(rate(kong_http_requests_total{service="{{`{{ args.kong-service }}`}}",code=~"5.."}[2m])) or vector(0))
+            (sum(rate(kong_http_requests_total{exported_service="{{`{{ args.kong-service }}`}}",code=~"5.."}[2m])) or vector(0))
             /
-            (sum(rate(kong_http_requests_total{service="{{`{{ args.kong-service }}`}}"}[2m])) > 0)
+            (sum(rate(kong_http_requests_total{exported_service="{{`{{ args.kong-service }}`}}"}[2m])) > 0)
     - name: http-p95-latency-ms
       interval: 30s
       count: 4
@@ -40,7 +40,7 @@ spec:
           address: {{ $prom }}
           query: |
             histogram_quantile(0.95,
-              sum(rate(kong_request_latency_ms_bucket{service="{{`{{ args.kong-service }}`}}"}[2m])) by (le))
+              sum(rate(kong_request_latency_ms_bucket{exported_service="{{`{{ args.kong-service }}`}}"}[2m])) by (le))
 ---
 # Kafka consumers (Go ingestion, case services): canary pods join the same
 # consumer group, so metrics are scoped to canary pods via the pod-template hash.
