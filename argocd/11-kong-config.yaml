@@ -1,0 +1,30 @@
+# GatewayClass, Gateway "kong" and the global Prometheus plugin.
+# Needs Gateway API CRDs (09) and Kong (10) first.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kong-config
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/rushi1209-svg/Microservices.git
+    targetRevision: main
+    path: kong-config
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kong
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

@@ -1,0 +1,16 @@
+# Global Prometheus plugin: per-service status-code and latency metrics, which
+# the http-canary AnalysisTemplate queries (kong_http_requests_total,
+# kong_request_latency_ms_bucket).
+apiVersion: configuration.konghq.com/v1
+kind: KongClusterPlugin
+metadata:
+  name: prometheus
+  annotations:
+    kubernetes.io/ingress.class: kong
+  labels:
+    global: "true"
+plugin: prometheus
+config:
+  status_code_metrics: true
+  latency_metrics: true
+  bandwidth_metrics: true

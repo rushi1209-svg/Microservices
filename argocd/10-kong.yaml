@@ -1,0 +1,36 @@
+# Kong Ingress Controller + Kong Gateway. NodePort proxy for Minikube, and
+# ingressClass "kong" so it does not compete with ingress-nginx.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kong
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://charts.konghq.com
+    chart: ingress
+    targetRevision: "0.24.0"
+    helm:
+      releaseName: kong
+      values: |
+        controller:
+          ingressController:
+            ingressClass: kong
+        gateway:
+          proxy:
+            type: NodePort
+          serviceMonitor:
+            enabled: true
+            labels:
+              release: monitoring
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kong
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
