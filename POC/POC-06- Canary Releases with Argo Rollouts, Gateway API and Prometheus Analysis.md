@@ -1,0 +1,57 @@
+# POC-06 — Canary Releases with Argo Rollouts, Gateway API and Prometheus Analysis
+
+**Project:** Microservices
+**Repository:** https://github.com/rushi1209-svg/Microservices.git
+**Document date:** 15 December 2026
+
+---
+
+## 1. Summary
+
+POC-06 adds progressive delivery to production. In prod the shared Helm chart renders an Argo Rollouts `Rollout` instead of a plain `Deployment` (switched by `rollout.enabled`). A release moves 10 % → 50 % → 100 %, pausing at each step while an `AnalysisTemplate` queries Prometheus. If a check fails, Argo Rollouts aborts and returns all traffic to the stable version, and an email notification links to the failing metric.
+
+**Status of verification.** This POC was written as configuration only. `helm lint` / `helm template` could not be run on the authoring machine (helm.exe was blocked by an Application Control policy), and nothing was applied to a cluster. The manifests are unverified until rendered and synced. The pinned `argo-rollouts` chart version (`2.39.5`) and Gateway API plugin release (`v0.5.0`) were not checked against their registries.
+
+## 2. Scope versus the repository
+
+The repository contains two Express services (User, Order) with PostgreSQL. It has no NestJS/Kong, Kafka consumers, WebSocket gateway, reconciler or scheduler. The HTTP path is wired to the two real services; the Kafka, WebSocket and singleton patterns are provided as reusable templates for services that do not exist yet.
+
+## 3. Design
+
+| Service type | How the canary receives traffic | Metrics checked | Implemented as |
+|---|---|---|---|
+| HTTP APIs behind Kong | Weighted `HTTPRoute` via the Argo Rollouts Gateway API plugin | 5xx ratio ≤ 1 %, p95 latency < 300 ms (Kong metrics) | `http-canary`, wired to user/order services |
+| Kafka consumers | Canary pods join the same consumer group | Error rate, DLQ rate, consumer lag, event-to-map p95 ≤ 5 s | `kafka-consumer-canary` (template only) |
+| WebSocket gateway | New pods take new connections; old ones drain | Connection errors, delivery latency | `websocket-canary` (template only) |
+| Singletons | Recreate strategy | Post-deploy Prometheus check | `singletons:` values list + Argo CD PostSync Job (empty) |
+
+Each canary step runs `setWeight`, a pause (`rollout.pauseDuration`, default 1 m), then an analysis. Each metric samples every 30 s, four times, with `failureLimit: 1`. Kafka/WebSocket metrics are scoped to canary pods with the `rollouts-pod-template-hash` label. Latency/ratio conditions treat NaN (no canary traffic yet) as not failing.
+
+## 4. Files
+
+| File | Purpose |
+|---|---|
+| `helm/microservices/templates/workloads.yaml` | Deployment or Rollout per service; `-canary` Service and weighted `HTTPRoute` in rollout mode; singleton Deployments and PostSync checks |
+| `helm/microservices/templates/analysis-templates.yaml` | The three `AnalysisTemplate`s |
+| `helm/microservices/templates/_helpers.tpl` | Shared analysis argument set |
+| `helm/microservices/values.yaml`, `values-03-prod.yaml` | `rollout.*` and `singletons` settings; prod sets `rollout.enabled: true` |
+| `argocd/07-argo-rollouts.yaml` | Argo Rollouts controller, Gateway API plugin, abort email notification |
+| `argocd/08-rollouts-config.yaml`, `rollouts/gatewayapi-rbac.yaml` | RBAC so the plugin can edit HTTPRoutes |
+
+The old `user-deployment.yaml` and `order-deployment.yaml` were removed; dev and stage still render the same plain Deployments.
+
+## 5. Prerequisites not in the repository
+
+1. Gateway API CRDs and Kong, with the Kong Prometheus plugin enabled and a Gateway named `kong` in namespace `kong` (`rollout.gateway`).
+2. Secret `argo-rollouts-notification-secret` with `email-username` and `email-password`.
+3. `rollout.notifyEmail` set (empty by default) and the placeholder `prometheus.local` host in the notification replaced.
+4. Real metric names for the Kafka/WebSocket templates (current names are placeholders).
+5. The Express apps expose no metrics, so HTTP checks rely on Kong's `kong_http_requests_total` and `kong_request_latency_ms_bucket`; the Kong service label is assumed to be `<namespace>.<service>-canary.<port>`.
+
+## 6. Verification plan
+
+1. `helm lint helm/microservices -f helm/microservices/values-03-prod.yaml` and `helm template` for prod and dev; confirm dev renders no Rollout/HTTPRoute.
+2. Apply `argocd/07` and `08`; confirm the controller runs and loads the plugin.
+3. Promote a new image tag to `production`; watch `kubectl argo rollouts get rollout user-service -n prod -w` step through 10/50/100.
+4. Force a failure (e.g. an image returning 5xx); confirm the AnalysisRun fails, the Rollout aborts, HTTPRoute weights return to 100/0, and the email arrives.
+5. Confirm a healthy release completes at 100 % without manual action.

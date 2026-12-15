@@ -1,0 +1,58 @@
+# Argo Rollouts controller with the Gateway API traffic-router plugin and the
+# "rollout aborted" notification (links to the failing metric in Prometheus).
+# Prerequisites: Gateway API CRDs and Kong (with the Prometheus plugin enabled)
+# installed in the cluster; Secret argo-rollouts-notification-secret with keys
+# email-username / email-password (see secrets-templates/README.md).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argo-rollouts
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://argoproj.github.io/argo-helm
+    chart: argo-rollouts
+    targetRevision: "2.39.5"
+    helm:
+      releaseName: argo-rollouts
+      values: |
+        controller:
+          trafficRouterPlugins:
+            trafficRouterPlugins: |-
+              - name: "argoproj-labs/gatewayAPI"
+                location: "https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/releases/download/v0.5.0/gatewayapi-plugin-linux-amd64"
+        dashboard:
+          enabled: true
+        notifications:
+          secret:
+            create: false
+          notifiers:
+            service.email: |
+              host: smtp.gmail.com
+              port: 587
+              from: $email-username
+              username: $email-username
+              password: $email-password
+          templates:
+            template.rollout-aborted: |
+              email:
+                subject: "Rollout {{.rollout.metadata.name}} aborted and rolled back"
+              message: |
+                Rollout {{.rollout.metadata.name}} in {{.rollout.metadata.namespace}} failed its canary analysis.
+                All traffic was returned to the stable version.
+                Failing metric (Prometheus): http://prometheus.local/graph?g0.expr=kong_http_requests_total%7Bservice%3D~%22{{.rollout.metadata.namespace}}.{{.rollout.metadata.name}}-canary.*%22%2Ccode%3D~%225..%22%7D
+                Analysis details: kubectl -n {{.rollout.metadata.namespace}} get analysisrun -l rollouts-pod-template-hash -o yaml
+          triggers:
+            trigger.on-rollout-aborted: |
+              - send: [rollout-aborted]
+                when: rollout.status.phase == 'Degraded'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argo-rollouts
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

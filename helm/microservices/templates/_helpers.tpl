@@ -84,3 +84,26 @@ env:
         key: {{ .Values.database.secretKey }}
 {{- end }}
 {{- end }}
+
+{{- define "microservices.analysisArgs" }}
+  args:
+    - name: service
+    - name: kong-service
+    - name: canary-hash
+    - name: p95-threshold-ms
+      value: "300"
+    - name: max-5xx-ratio
+      value: "0.01"
+    - name: max-error-ratio
+      value: "0.01"
+    - name: max-dlq-rate
+      value: "0.1"
+    - name: max-consumer-lag
+      value: "1000"
+    - name: max-event-to-map-p95-s
+      value: "5"
+    - name: max-ws-error-ratio
+      value: "0.01"
+    - name: max-ws-delivery-p95-ms
+      value: "500"
+{{- end }}

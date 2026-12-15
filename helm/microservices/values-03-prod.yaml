@@ -16,3 +16,6 @@ database:
   enabled: true
   name: appdb_prod
   user: app_prod
+
+rollout:
+  enabled: true
