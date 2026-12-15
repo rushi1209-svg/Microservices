@@ -1053,7 +1053,7 @@ A search of the repository found no references to either file except the histori
 |---|---|
 | Contents of `default` | Only the built-in Service `kubernetes` and ConfigMap `kube-root-ca.crt` |
 | ArgoCD Applications | `database`, `microservices-dev`, `microservices-stage`, `microservices-prod`, `monitoring-config`, `monitoring-stack` — all `Synced` and `Healthy` |
-| All pods (`kubectl get pods -A`) | 41 pods: 39 `Running` and 2 `Completed` (the one-off ingress admission jobs); none failing or pending |
+| All pods (`kubectl get pods -A`) | 40 pods: 38 `Running` and 2 `Completed` (the one-off ingress admission jobs); none failing or pending |
 | Environments unaffected | dev (2 pods), stage (4), prod (6), database (2) and monitoring (6) kept running, with no new restarts |
 
 ### 21.6 Notes
