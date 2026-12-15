@@ -729,6 +729,86 @@ The Application objects are applied by hand (see Section 13), so applying `04` w
 - The init script runs only on an empty volume. Changing the passwords in `postgres-credentials` later does not change the passwords of the existing roles; those would also need updating inside the database.
 - The dashboard panels and the four database alerts were verified through APIs and rule listings. The panels were not viewed in a browser and none of the alerts has fired.
 
+### 19.10 Data-flow diagrams
+
+Three diagrams summarise the database setup. Figure 1 shows which login reads which database, Figure 2 shows the monitoring and alerting path, and Figure 3 shows how the database is deployed and where the passwords live. They describe the final state after Section 20, in which the services and the production environment are connected.
+
+**Figure 1 — who reads which database**
+
+```text
+ dev services       stage services     prod services      Grafana (SQL)      postgres-exporter
+ login app_dev      login app_stage    login app_prod     login grafana_ro   login exporter
+      |                  |                  |                  |                  |
+      | SELECT           | SELECT           | SELECT           | SELECT           | pg_stat_*
+      v                  v                  v                  v                  v
++------------------------------------------------------------------------------------------------+
+| Service "postgres"  :5432  (ClusterIP)   postgres.database.svc.cluster.local                   |
++------------------------------------------------------------------------------------------------+
+      |                  |                  |                  |                  |
+      v                  v                  v                  v                  v
++------------------------------------------------------------------------------------------------+
+| Pod postgres-0   (StatefulSet, postgres:17-alpine, runs as uid 70, 1 replica, no failover)     |
+|                                                                                                |
+|  +-----------+   +-------------+   +------------+   +--------------------------------------+   |
+|  | appdb_dev |   | appdb_stage |   | appdb_prod |   | appdb (original demo database)       |   |
+|  | 24 orders |   | 48 orders   |   | 168 orders |   | 168 orders                           |   |
+|  | app_dev   |   | app_stage   |   | app_prod   |   | read by grafana_ro and exporter      |   |
+|  +-----------+   +-------------+   +------------+   +--------------------------------------+   |
+|                                                                                                |
+|  Volume 1Gi (PVC data-postgres-0)    ConfigMap postgres-init (scripts run once, empty volume)  |
++------------------------------------------------------------------------------------------------+
+```
+
+All five clients reach the same pod through one Service, but each application login can open only its own database. The services have no write access, and Grafana and the exporter use their own logins.
+
+**Figure 2 — how the database is monitored and alerted**
+
+```text
+ +-----------------------+
+ | PostgreSQL            |<-----------------------------------+
+ | postgres-0, appdb     |                                    |
+ +-----------------------+                                    |
+        ^                                                     |
+        | SQL as exporter (pg_monitor)                        | SQL as grafana_ro
+        |                                                     | (direct query)
+ +-----------------------+                          +------------------------+
+ | postgres-exporter     |                          | Grafana                |
+ | :9187/metrics         |                          | dashboards, SQL panels |
+ +-----------------------+                          +------------------------+
+        ^                                                     ^
+        | scrape every 30s (ServiceMonitor)                   | PromQL
+        |                                                     |
+ +--------------------------------------------------------------+
+ | Prometheus    evaluates the 4 database alert rules           |
+ +--------------------------------------------------------------+
+        |
+        | firing alerts
+        v
+ +-----------------------+
+ | Alertmanager          |--- SMTP ---> your inbox
+ +-----------------------+
+```
+
+Prometheus never runs SQL. It reads metrics that the exporter builds from PostgreSQL's statistics. Grafana shows both views: metrics from Prometheus, and real rows queried directly from the database.
+
+**Figure 3 — deployment and credentials**
+
+```text
+ GitHub (main)               ArgoCD                         Cluster, namespace "database"
+ -------------------------   ------------------------       ---------------------------------------
+ database/postgres.yaml  --> Application "database"   -->   ConfigMap  postgres-init
+ argocd/06-database.yaml     auto-sync, prune,              Service    postgres :5432
+ (contains no passwords)     self-heal                      StatefulSet postgres (+ 1Gi volume)
+                                                            Deployment + Service postgres-exporter
+                                                                      ^
+ Secrets created by hand with kubectl (never in Git)                  |
+   postgres-credentials  (ns database)     --- env vars --------------+   database pod, exporter
+   db-credentials        (ns dev/stage/prod) --- env vars --> each environment's service pods
+   grafana-postgres      (ns monitoring)   --- env vars --> Grafana (read-only SQL data source)
+```
+
+Git holds the manifests but no passwords. ArgoCD keeps the namespace in sync with Git, and the passwords reach the pods as environment variables from Secrets that were created separately.
+
 ## 20. Connecting the User and Order services to PostgreSQL
 
 ### 20.1 Objective and decisions
