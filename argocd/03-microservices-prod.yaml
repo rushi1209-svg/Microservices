@@ -11,7 +11,7 @@ spec:
 
   source:
     repoURL: https://github.com/rushi1209-svg/Microservices.git
-    targetRevision: main
+    targetRevision: production
     path: helm/microservices
     helm:
       valueFiles:
@@ -22,5 +22,8 @@ spec:
     namespace: prod
 
   syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
     syncOptions:
       - CreateNamespace=true

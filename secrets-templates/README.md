@@ -59,3 +59,20 @@ StatefulSet restarts (the script is idempotent):
 ```
 kubectl -n database exec postgres-0 -- sh /docker-entrypoint-initdb.d/20-app-databases.sh
 ```
+
+## Argo Rollouts notification secret
+
+Needed for the "rollout aborted" email (argocd/07-argo-rollouts.yaml). Create it
+BEFORE relying on abort notifications; the controller itself runs without it.
+
+```
+kubectl -n argo-rollouts create secret generic argo-rollouts-notification-secret \
+  --from-literal=email-username='<smtp-username>' \
+  --from-literal=email-password='<smtp-app-password>'
+```
+
+Then set `rollout.notifyEmail` (recipient) in `helm/microservices/values-03-prod.yaml`
+on the `production` branch, and replace the placeholder `prometheus.local` host in
+the notification template in argocd/07-argo-rollouts.yaml with a reachable
+Prometheus URL. The controller reads the Secret at start-up: restart it after
+creating the Secret (`kubectl -n argo-rollouts rollout restart deploy/argo-rollouts`).
