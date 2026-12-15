@@ -3,3 +3,4 @@ argocd/github-repo-secret.yaml
 
 # Node.js dependencies
 **/node_modules/
+alertmanager.yaml

@@ -17,5 +17,6 @@ spec:
         - name: user-service
           image: "{{ .Values.userService.image.repository }}:{{ .Values.userService.image.tag }}"
           imagePullPolicy: {{ .Values.userService.image.pullPolicy }}
+          {{- include "microservices.dbEnv" . | nindent 10 }}
           ports:
             - containerPort: {{ .Values.userService.containerPort }}
