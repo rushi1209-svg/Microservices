@@ -66,3 +66,18 @@ Enable it in this order:
 3. Set `rollout.enabled: true` in `values-03-prod.yaml` and push.
 
 Plain-YAML equivalents of the prod canary resources are in `k8s/canary/` (not synced by Argo CD).
+
+## 8. Execution results (15 December 2026)
+
+Installed through Argo CD: Gateway API CRDs v1.3.0 (`argocd/09`), Kong via the `ingress` chart 0.24.0 (`10`), Kong config (`11`), and Argo Rollouts chart 2.44.1 with the Gateway API plugin v0.18.0 (`07`, `08`). Linted and rendered with `helm` run through Docker; `kubectl apply --dry-run=server` accepted all 11 prod resources. The `enable-rollouts-prod` branch (chart plus `rollout.enabled: true`, prod image tags untouched) was merged into `production`; `microservices-prod` synced to Rollouts, both `Healthy`, with `/users` and `/orders` returning 200 through Kong. `order-service` became ClusterIP so Kong is its only entry point.
+
+Findings that changed the design:
+- Prometheus renames Kong's `service` label to `exported_service`; queries use `exported_service`.
+- Kong names services per route rule (`httproute.<ns>.<route>.<rule>`), not per backend, so the analysis measures the whole route (stable plus canary).
+- A ratio divided by an empty vector returns no result, which Argo treats as an error. Denominators default to 0 via `or vector(0)` and `clamp_min`.
+
+Test in an isolated namespace (`canary-test`, manifests in `k8s/canary-test/`), nginx returning a configurable status, steady traffic through Kong:
+- **Bad release (HTTP 500):** aborted automatically after the 10 % step. `http-5xx-ratio` failed (`failed (2) > failureLimit (1)`), the Rollout reported `RolloutAborted`, weights returned to 100/0, and stable kept returning 200.
+- **Good release (HTTP 200):** promoted 10 % -> 50 % -> 100 %; every AnalysisRun `Successful`; Rollout `Healthy`.
+
+Not tested: the abort email (the `argo-rollouts-notification-secret` Secret does not exist yet), the p95 latency check failing, and a release of the real `user-service` / `order-service` images. The test namespace was deleted afterwards.

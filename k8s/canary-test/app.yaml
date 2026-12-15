@@ -1,0 +1,81 @@
+# Isolated canary test app (not part of prod). nginx returns $STATUS for every
+# request; changing STATUS in the pod template triggers a new canary release.
+# STATUS=200 is a good release, STATUS=500 simulates a bad one.
+apiVersion: v1
+kind: Namespace
+metadata: {name: canary-test}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: canary-test, namespace: canary-test}
+spec:
+  selector: {app: canary-test}
+  ports: [{port: 80, targetPort: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: canary-test-canary, namespace: canary-test}
+spec:
+  selector: {app: canary-test}
+  ports: [{port: 80, targetPort: 8080}]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: canary-test, namespace: canary-test}
+spec:
+  parentRefs: [{name: kong, namespace: kong}]
+  rules:
+    - matches: [{path: {type: PathPrefix, value: /canary-test}}]
+      backendRefs:
+        - {name: canary-test, port: 80, weight: 100}
+        - {name: canary-test-canary, port: 80, weight: 0}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata: {name: canary-test, namespace: canary-test}
+spec:
+  replicas: 3
+  revisionHistoryLimit: 2
+  selector: {matchLabels: {app: canary-test}}
+  strategy:
+    canary:
+      stableService: canary-test
+      canaryService: canary-test-canary
+      dynamicStableScale: false
+      trafficRouting:
+        plugins:
+          argoproj-labs/gatewayAPI: {httpRoute: canary-test, namespace: canary-test}
+      steps:
+        - setWeight: 10
+        - pause: {duration: 20s}
+        - analysis:
+            templates: [{templateName: http-canary}]
+            args: [{name: service, value: canary-test}, {name: kong-service, value: "httproute.canary-test.canary-test.0"}]
+        - setWeight: 50
+        - pause: {duration: 20s}
+        - analysis:
+            templates: [{templateName: http-canary}]
+            args: [{name: service, value: canary-test}, {name: kong-service, value: "httproute.canary-test.canary-test.0"}]
+        - setWeight: 100
+  template:
+    metadata: {labels: {app: canary-test}}
+    spec:
+      containers:
+        - name: web
+          image: nginxinc/nginx-unprivileged:alpine
+          env: [{name: STATUS, value: "200"}]
+          ports: [{containerPort: 8080}]
+          volumeMounts: [{name: tpl, mountPath: /etc/nginx/templates}]
+      volumes:
+        - name: tpl
+          configMap: {name: nginx-tpl}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: nginx-tpl, namespace: canary-test}
+data:
+  default.conf.template: |
+    server {
+      listen 8080;
+      location / { return ${STATUS} "status ${STATUS}\n"; }
+    }

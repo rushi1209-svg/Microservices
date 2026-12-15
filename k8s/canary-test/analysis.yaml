@@ -1,0 +1,34 @@
+# HTTP APIs behind Kong: 5xx ratio and p95 latency (dashboard target < 300 ms).
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: http-canary
+  namespace: canary-test
+spec:
+  args:
+    - name: service
+    - name: kong-service
+  metrics:
+    - name: http-5xx-ratio
+      interval: 30s
+      count: 4
+      failureLimit: 1
+      successCondition: isNaN(result[0]) || result[0] <= 0.01
+      provider:
+        prometheus:
+          address: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
+          query: |
+            (sum(rate(kong_http_requests_total{exported_service="{{ args.kong-service }}",code=~"5.."}[2m])) or vector(0))
+            /
+            clamp_min((sum(rate(kong_http_requests_total{exported_service="{{ args.kong-service }}"}[2m])) or vector(0)), 0.0001)
+    - name: http-p95-latency-ms
+      interval: 30s
+      count: 4
+      failureLimit: 1
+      successCondition: isNaN(result[0]) || result[0] < 300
+      provider:
+        prometheus:
+          address: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
+          query: |
+            histogram_quantile(0.95,
+              sum(rate(kong_request_latency_ms_bucket{exported_service="{{ args.kong-service }}"}[2m])) by (le))
