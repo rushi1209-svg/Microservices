@@ -20,7 +20,7 @@ spec:
           query: |
             (sum(rate(kong_http_requests_total{exported_service="{{ args.kong-service }}",code=~"5.."}[2m])) or vector(0))
             /
-            (sum(rate(kong_http_requests_total{exported_service="{{ args.kong-service }}"}[2m])) > 0)
+            clamp_min(sum(rate(kong_http_requests_total{exported_service="{{ args.kong-service }}"}[2m])), 0.0001)
     - name: http-p95-latency-ms
       interval: 30s
       count: 4

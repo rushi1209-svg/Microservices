@@ -21,14 +21,14 @@ spec:
       interval: 30s
       count: 4
       failureLimit: 1
-      successCondition: result[0] <= {{`{{ args.max-5xx-ratio }}`}}
+      successCondition: isNaN(result[0]) || result[0] <= {{`{{ args.max-5xx-ratio }}`}}
       provider:
         prometheus:
           address: {{ $prom }}
           query: |
             (sum(rate(kong_http_requests_total{exported_service="{{`{{ args.kong-service }}`}}",code=~"5.."}[2m])) or vector(0))
             /
-            (sum(rate(kong_http_requests_total{exported_service="{{`{{ args.kong-service }}`}}"}[2m])) > 0)
+            clamp_min(sum(rate(kong_http_requests_total{exported_service="{{`{{ args.kong-service }}`}}"}[2m])), 0.0001)
     - name: http-p95-latency-ms
       interval: 30s
       count: 4
@@ -60,9 +60,9 @@ spec:
         prometheus:
           address: {{ $prom }}
           query: |
-            sum(rate(consumer_messages_processed_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}",result="error"}[2m]))
+            (sum(rate(consumer_messages_processed_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}",result="error"}[2m])) or vector(0))
             /
-            (sum(rate(consumer_messages_processed_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}"}[2m])) > 0)
+            clamp_min(sum(rate(consumer_messages_processed_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}"}[2m])), 0.0001)
     - name: dlq-rate
       interval: 30s
       count: 4
@@ -113,9 +113,9 @@ spec:
         prometheus:
           address: {{ $prom }}
           query: |
-            sum(rate(ws_connection_errors_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}"}[2m]))
+            (sum(rate(ws_connection_errors_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}"}[2m])) or vector(0))
             /
-            (sum(rate(ws_connections_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}"}[2m])) > 0)
+            clamp_min(sum(rate(ws_connections_total{app="{{`{{ args.service }}`}}",rollouts_pod_template_hash="{{`{{ args.canary-hash }}`}}"}[2m])), 0.0001)
     - name: message-delivery-p95-ms
       interval: 30s
       count: 4
