@@ -33,14 +33,16 @@ spec:
       interval: 30s
       count: 4
       failureLimit: 1
-      # NaN means no canary traffic in the window yet: not a failure.
+      # No canary traffic yet is not a failure: NaN (zero-rate series) passes via isNaN, and "or vector(0)" turns an empty result (no series at all) into 0.
       successCondition: isNaN(result[0]) || result[0] < {{`{{ args.p95-threshold-ms }}`}}
       provider:
         prometheus:
           address: {{ $prom }}
           query: |
-            histogram_quantile(0.95,
+            (
+              histogram_quantile(0.95,
               sum(rate(kong_request_latency_ms_bucket{exported_service="{{`{{ args.kong-service }}`}}"}[2m])) by (le))
+            ) or vector(0)
 ---
 # Kafka consumers (Go ingestion, case services): canary pods join the same
 # consumer group, so metrics are scoped to canary pods via the pod-template hash.
