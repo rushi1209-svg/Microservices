@@ -121,3 +121,23 @@ env:
     - name: max-ws-delivery-p95-ms
       value: "500"
 {{- end }}
+
+{{/*
+Pod/container hardening shared by every workload (POC-07 Phase C). The Kyverno
+policies in kyverno-policies/ require exactly these settings. Node needs a
+writable /tmp, so the root filesystem is read-only plus an emptyDir at /tmp.
+*/}}
+{{- define "microservices.podSecurityContext" -}}
+runAsNonRoot: true
+runAsUser: 1000
+runAsGroup: 1000
+seccompProfile:
+  type: RuntimeDefault
+{{- end }}
+
+{{- define "microservices.containerSecurityContext" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop: ["ALL"]
+{{- end }}

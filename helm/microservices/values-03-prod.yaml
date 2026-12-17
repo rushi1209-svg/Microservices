@@ -2,7 +2,7 @@ userService:
   replicaCount: 3
   image:
     repository: rushi1209/user_service
-    tag: "1caa62841452de9ddc66da1156381ef2261a10ee"
+    tag: "c557545e41ed032714d61e6b372276bd59a825b3"
     pullPolicy: IfNotPresent
 
 orderService:
@@ -11,7 +11,7 @@ orderService:
   replicaCount: 3
   image:
     repository: rushi1209/order-service
-    tag: "1caa62841452de9ddc66da1156381ef2261a10ee"
+    tag: "c557545e41ed032714d61e6b372276bd59a825b3"
     pullPolicy: IfNotPresent
 
 database:

@@ -102,3 +102,9 @@ rollout:
 #     postDeployCheck:
 #       query: 'min(up{job="reconciler"})'
 singletons: {}
+
+# Default container resources (required by the Kyverno policy). Override per
+# service with userService.resources / orderService.resources.
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {cpu: 250m, memory: 192Mi}
