@@ -7,3 +7,8 @@ alertmanager.yaml
 
 # Local tool cache and scratch for secret sealing (never commit)
 .tools/
+
+# Terraform
+**/.terraform/
+*.tfstate*
+*.tfvars

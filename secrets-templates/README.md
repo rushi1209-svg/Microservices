@@ -1,180 +1,129 @@
-# Secrets runbook (Sealed Secrets)
+# Secrets runbook (AWS Secrets Manager + External Secrets Operator)
 
-Secrets live in Git as **SealedSecrets** (encrypted with the cluster's public key)
-under `secrets/<namespace>/<name>.sealedsecret.yaml`. The Argo CD app
-`sealed-secrets-config` applies them and the controller (`kube-system`) decrypts
-them into normal Secrets. Nothing is created with `kubectl create secret` any more.
+Secrets live **only in AWS Secrets Manager**. Git holds names, never values, not
+even encrypted. External Secrets Operator (ESO) syncs each one into a Kubernetes
+Secret. Non-secret configuration (feature flags, URLs, topic names) lives in the
+Helm values files (`config:` in `helm/microservices/values*.yaml`) and is reviewed
+like code.
 
-| Secret | Namespace | Keys | Consumed by |
+```
+AWS Secrets Manager ──(IAM / Pod Identity)── ESO ──▶ Kubernetes Secret ──▶ pod env
+   microservices/<env>/db-credentials        ▲
+   microservices/infra/*                     │ ExternalSecret = just a pointer, in Git
+```
+
+## Where things are
+
+| Kubernetes Secret | Namespace | AWS secret (JSON) | ExternalSecret defined in |
 |---|---|---|---|
-| `grafana-admin` | monitoring | `admin-user`, `admin-password` | Grafana |
-| `grafana-postgres` | monitoring | `password` | Grafana SQL data source (= `grafana-ro-password`) |
-| `alertmanager-config` | monitoring | `alertmanager.yaml` | Alertmanager |
-| `postgres-credentials` | database | `postgres-password`, `grafana-ro-password`, `exporter-password`, `app-{dev,stage,prod}-password` | PostgreSQL, postgres-exporter |
-| `db-credentials` | dev / stage / prod | `password` | user-service, order-service (= `app-<env>-password`) |
-| `argo-rollouts-notification-secret` | argo-rollouts | `email-username`, `email-password` | Rollouts abort e-mail |
-| `microservices-repo` | argocd | `type`, `url`, `username`, `password` | Argo CD's Git credential. **Deliberately not sealed**, see below. |
+| `db-credentials` | dev, stage | `microservices/<env>/db-credentials` `{password}` | the Helm chart (`templates/externalsecret.yaml`) |
+| `db-credentials` | prod | `microservices/prod/db-credentials` | **still a SealedSecret**, see "Prod" below |
+| `grafana-admin` | monitoring | `microservices/infra/grafana-admin` | `external-secrets/` |
+| `grafana-postgres` | monitoring | `microservices/infra/grafana-postgres` | `external-secrets/` |
+| `alertmanager-config` | monitoring | `microservices/infra/alertmanager-config` | `external-secrets/` |
+| `postgres-credentials` | database | `microservices/infra/postgres-credentials` (6 keys) | `external-secrets/` |
+| `argo-rollouts-notification-secret` | argo-rollouts | `microservices/infra/rollouts-notification` | `external-secrets/` |
+| `microservices-repo` | argocd | - | Not managed: local gitignored file, applied by hand (below) |
 
-## Tools
+The `ClusterSecretStore` (`external-secrets/cluster-secret-store.yaml`) has no auth
+block on purpose: ESO uses the AWS default credential chain.
 
-Windows Application Control blocks downloaded `.exe` files, so `kubeseal` runs in
-Docker. The Linux binary is cached in `.tools/` (gitignored).
+## Local (Minikube) versus real AWS
+
+Minikube has no AWS, so locally **Moto** (`aws-mock/`, in-memory) plays Secrets
+Manager and ESO talks to it through the `extraEnv` block in
+`argocd/14-external-secrets.yaml` with dummy credentials. On EKS, delete that
+block (Pod Identity supplies the credentials), delete `argocd/15-aws-mock.yaml`
+and `aws-mock/`; everything else stays. The AWS side (secrets with DR replication,
+rotation hooks, ESO role, one IAM role per service via **EKS Pod Identity**) is in
+`terraform/aws/` and has **never been applied**.
+
+Moto forgets everything when its pod restarts. Re-seed it from the Kubernetes
+Secrets (which persist): `scripts/aws-mock-seed.sh`.
+
+## Rotating a secret
+
+1. Put the new value in AWS (locally: `kubectl -n aws-mock exec deploy/moto -- python -c ...`,
+   see `scripts/aws-mock-seed.sh`; on AWS: `aws secretsmanager put-secret-value --secret-id <name> --secret-string '{"password":"..."}'`).
+   **No Git commit is needed.**
+2. ESO picks it up within `refreshInterval` (5 m). To force it now:
+   `kubectl -n <ns> annotate externalsecret <name> force-sync=$(date +%s) --overwrite`.
+3. Apply the follow-up. Pods read Secrets as env vars at start-up, so they must be
+   restarted, and a database password must also be changed inside PostgreSQL (the
+   init scripts never alter an existing role):
+
+| Secret | Follow-up |
+|---|---|
+| `db-credentials` (an env) **and** `postgres-credentials` key `app-<env>-password` | Same value in both. `kubectl -n database exec postgres-0 -- psql -U postgres -c "ALTER ROLE app_<env> PASSWORD '...'"`, then restart the env's pods (dev/stage: `kubectl -n <env> rollout restart deploy`; prod uses Rollouts: patch `spec.restartAt`) |
+| `grafana-ro-password` (in `postgres-credentials`) **and** `grafana-postgres` | Same value. `ALTER ROLE grafana_ro ...`, restart `deploy/monitoring-grafana` |
+| `exporter-password` | `ALTER ROLE exporter ...`, restart `deploy/postgres-exporter` |
+| `postgres-password` | `ALTER ROLE postgres ...`, restart `sts/postgres` |
+| `grafana-admin` | Grafana stores the admin password in its database after first start; also `grafana cli admin reset-admin-password` (untested here) |
+| `alertmanager-config` | The operator reloads it by itself |
+| rollouts notification | `kubectl -n argo-rollouts rollout restart deploy/argo-rollouts` |
+
+With RDS, Secrets Manager's rotation Lambda changes the password in AWS and in
+the database for you (`rotation_lambda_arn` in `terraform/aws`). For the in-cluster
+PostgreSQL a custom Lambda would be needed.
+
+**Verifying a database password:** connect through the service address, never
+localhost. `pg_hba.conf` trusts `127.0.0.1`, so a localhost test passes with *any*
+password.
+```
+kubectl -n database exec postgres-0 -- env PGPASSWORD='<pw>' \
+  psql -h postgres.database.svc.cluster.local -U app_dev -d appdb_dev -tAc "select 'OK'"
+kubectl -n dev exec deploy/user-service  -- wget -qO- http://127.0.0.1:3000/users
+kubectl -n dev exec deploy/order-service -- wget -qO- http://127.0.0.1:3001/orders
+```
+(In prod, exec into a pod: `kubectl -n prod get pods`, there is no Deployment.)
+
+## Adding a secret
+
+1. Create it in AWS under `microservices/...` (and add the name to `secret_names` in
+   `terraform/aws/main.tf`).
+2. Add an `ExternalSecret` under `external-secrets/` (copy `grafana-admin.yaml`), or,
+   for an app secret, use the chart's `database.remoteKey`.
+3. Commit and push. Argo CD does the rest.
+
+## Non-secret configuration
+
+Add keys under `config:` in a values file (shared), or under `userService.config` /
+`orderService.config`. They render as plain env vars. Never put a secret there.
+
+## Adopting a hand-made Secret into ESO (no value change)
 
 ```
-# seal a brand-new secret (namespace, name, key=value ...; key=@file reads a file)
-scripts/kubeseal.sh <ns> <name> key=value > secrets/<ns>/<name>.sealedsecret.yaml
-
-# re-seal a live secret, optionally replacing keys (rotation)
-scripts/seal-existing.sh <ns> <name> [key=value | key=@file ...]
+kubectl -n <ns> delete sealedsecret <name> --cascade=orphan   # only if it was sealed; keeps the Secret
+scripts/aws-mock-seed.sh <ns> <name> microservices/<path>      # copy its value into AWS
+kubectl apply -f external-secrets/<name>.yaml                  # ESO adopts it in place
 ```
+Verify the data hash is unchanged before and after.
 
-Sealing is offline: it only needs `secrets/pub-cert.pem` (public, safe to commit).
-SealedSecrets are bound to **name + namespace**: the same value in dev/stage/prod
-must be sealed once per namespace.
+## Prod (still on Sealed Secrets)
 
-## Rotating a secret: the general flow
+Prod's Argo CD app tracks the **`production`** branch, which does not have the new
+chart yet. Until it does, prod's `db-credentials` stays a SealedSecret
+(`secrets/prod/`, applied by the `sealed-secrets-config` app) and the Sealed Secrets
+controller must keep running. To finish: promote the chart and
+`values-03-prod.yaml` (`secrets.external.enabled: true`) to `production`, delete the
+SealedSecret with `--cascade=orphan`, let ESO adopt the Secret, then remove
+`secrets/`, `argocd/12-*`, `argocd/13-*` and `scripts/kubeseal.sh`,
+`scripts/seal-existing.sh`. Keep the controller's private-key backup until then.
 
-1. `scripts/seal-existing.sh <ns> <name> <key>=$(openssl rand -hex 16)`
-2. Commit and push `secrets/<ns>/<name>.sealedsecret.yaml` to `main`.
-3. Argo CD syncs it; the controller updates the Secret (check
-   `kubectl -n <ns> get sealedsecret <name>` shows `SYNCED True`).
-4. Apply the **follow-up** below. Pods read Secrets as env vars at start-up, so
-   they must be restarted, and a database password also has to be changed inside
-   PostgreSQL (the init scripts only run on an empty volume and never alter an
-   existing role).
+## `microservices-repo` stays manual
 
-### Follow-ups per secret
-
-**`db-credentials` (an app environment, e.g. prod) + `app-<env>-password`**
-Both secrets hold the same value, so rotate both with the *same* new value.
-```
-PW=$(openssl rand -hex 16)
-scripts/seal-existing.sh database postgres-credentials app-prod-password=$PW
-scripts/seal-existing.sh prod db-credentials password=$PW
-# commit + push, wait for both to sync, then:
-kubectl -n database exec postgres-0 -- psql -U postgres -c "ALTER ROLE app_prod PASSWORD '$PW'"
-# dev / stage run Deployments:
-kubectl -n dev rollout restart deploy
-# prod runs Argo Rollouts (no Deployments); restartAt needs no plugin:
-for r in user-service order-service; do
-  kubectl -n prod patch rollout $r --type merge -p "{\"spec\":{\"restartAt\":\"$(date -u +%FT%TZ)\"}}"
-done
-```
-Between the secret syncing and the restart, running pods keep working on their
-open connections; only *new* connections need the new password.
-
-Verify after `ALTER ROLE` (tested on dev): the new password must log in and a wrong
-one must not. **Connect through the service address**, not `localhost`: PostgreSQL's
-`pg_hba.conf` trusts `local` and `127.0.0.1` connections, so a test run inside
-`postgres-0` against localhost passes with *any* password and proves nothing.
-```
-kubectl -n database exec postgres-0 -- env PGPASSWORD='<password>' \
-  psql -h postgres.database.svc.cluster.local -U app_prod -d appdb_prod -tAc "select 'OK'"
-```
-Then check the services answer (`wget` is available in the pods; the ports differ):
-```
-kubectl -n <env> exec deploy/user-service  -- wget -qO- http://127.0.0.1:3000/users
-kubectl -n <env> exec deploy/order-service -- wget -qO- http://127.0.0.1:3001/orders
-```
-In prod, the Rollouts have no Deployment: use `kubectl -n prod get pods` to find a
-pod and `kubectl -n prod exec <pod> -- ...` instead of `deploy/...`.
-
-**`grafana-ro-password` + `grafana-postgres`** (same value)
-`ALTER ROLE grafana_ro PASSWORD '...'`, then
-`kubectl -n monitoring rollout restart deploy/monitoring-grafana`.
-
-**`exporter-password`**
-`ALTER ROLE exporter PASSWORD '...'`, then
-`kubectl -n database rollout restart deploy/postgres-exporter`.
-
-**`postgres-password` (superuser)**
-`ALTER ROLE postgres PASSWORD '...'`, then restart the StatefulSet
-(`kubectl -n database rollout restart sts/postgres`) so its env matches.
-
-**`grafana-admin`**
-Grafana only reads the admin password on its first start; afterwards it is stored
-in its database. Changing the Secret alone is not enough: also run
-`kubectl -n monitoring exec deploy/monitoring-grafana -c grafana -- grafana cli admin reset-admin-password '<new>'`
-(or change it in the UI), and keep the Secret in step.
-
-**`alertmanager-config`**
-Edit your local, gitignored `alertmanager.yaml` (start from
-`alertmanager.yaml.example`), then
-`scripts/seal-existing.sh monitoring alertmanager-config alertmanager.yaml=@alertmanager.yaml`,
-commit, push, and delete the plaintext file. The operator reloads the config on its own.
-
-**`argo-rollouts-notification-secret`**
-After the Secret updates, restart the controller:
-`kubectl -n argo-rollouts rollout restart deploy/argo-rollouts`. Note: the SMTP
-login stored there is currently rejected (see POC-06 section 9.4). Set
-`rollout.notifyEmail` in `values-03-prod.yaml` on the `production` branch and a
-reachable Prometheus URL in `argocd/07-argo-rollouts.yaml`.
-
-## Adopting a hand-made Secret
-
-The controller will not overwrite a Secret it does not own. To bring an existing
-one under management **without changing its value**:
-```
-scripts/seal-existing.sh <ns> <name>
-kubectl -n <ns> annotate secret <name> sealedsecrets.bitnami.com/managed=true --overwrite
-kubectl apply -f secrets/<ns>/<name>.sealedsecret.yaml   # or commit and let Argo CD apply it
-```
-
-## The controller key (do not lose it)
-
-The controller's private key is the only way to decrypt what is in Git. If the
-cluster is lost without a copy, every SealedSecret is unrecoverable and all
-values must be recreated.
-
-- Backup (kept **outside** the repo, never committed):
-  `kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key -o yaml > master-key-backup.yaml`
-  Store it offline (password manager / encrypted drive).
-- The controller adds a new key about every 30 days (old ones are kept). Old
-  SealedSecrets still decrypt, but anything sealed after a renewal needs the new
-  key, so **refresh the backup** and re-fetch the cert afterwards:
-  `kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key=active -o jsonpath='{.items[0].data.tls\.crt}' | base64 -d > secrets/pub-cert.pem`
-- Restore on a rebuilt cluster: install the controller (Argo app `sealed-secrets`),
-  `kubectl apply -f master-key-backup.yaml`, then
-  `kubectl -n kube-system rollout restart deploy/sealed-secrets-controller`.
-
-## The one secret that stays manual: `microservices-repo`
-
-This is the GitHub username and token Argo CD uses to read this repo. It is kept
-as a local, gitignored file (`argocd/github-repo-secret.yaml`) and applied by hand.
-It is **not** sealed on purpose:
-
-- **Bootstrap loop.** The SealedSecret for it would live in Git, and Argo CD needs
-  this credential to read Git. On a new cluster it would have to be applied by
-  hand anyway, so sealing saves no manual step.
-- **Blast radius.** If it breaks, Argo CD cannot read the repo, including the
-  `secrets/` folder, and cannot repair itself.
-- **Extra work.** The Secret needs the label
-  `argocd.argoproj.io/secret-type: repository`, which `seal-existing.sh` does not
-  carry into the template.
-
-Keep a copy of the token's value in a password manager. To rotate it: create the
-new token in GitHub, edit the local file, `kubectl apply -f` it, then check
-`argocd repo list` (or the Argo CD UI, Settings > Repositories) shows it as
-Successful, and revoke the old token.
-
-The repository is public, so Argo CD may be able to read it without any
-credential; the token is then only needed for private access. This has not been
-tested. Do not delete the Secret to find out without first checking that all
-Applications stay `Synced`.
+The GitHub credential Argo CD uses to read this repo is a local, gitignored file
+(`argocd/github-repo-secret.yaml`) applied by hand: any secret store would itself
+be delivered from this Git repo, so it cannot bootstrap Argo CD, and if it breaks
+Argo CD cannot repair itself. To rotate: create a new token, edit the file,
+`kubectl apply -f` it, check the repo shows Successful in Argo CD, revoke the old
+token. The repo is public, so the credential may not be needed for reads (untested).
 
 ## Rebuilding a cluster
 
-1. Install Argo CD, then create the repo credential by hand:
-   `kubectl apply -f argocd/github-repo-secret.yaml` (local, gitignored file).
-2. Apply `argocd/12-sealed-secrets.yaml`, restore the controller key (above).
-3. Apply the remaining `argocd/*.yaml` Applications. `sealed-secrets-config`
-   recreates every Secret; no `kubectl create secret` needed.
-
-## Notes
-
-- Dev, stage and prod each have their own database (`appdb_*`) and read-only
-  login (`app_*`); Grafana is exposed at http://grafana.local through ingress-nginx
-  (add `127.0.0.1 grafana.local` to the hosts file and run `minikube tunnel`, or
-  `kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80`).
-- To add a new secret: seal it into `secrets/<ns>/`, commit, push. Argo CD does
-  the rest.
+1. Install Argo CD and apply `argocd/github-repo-secret.yaml`.
+2. Apply the `argocd/*.yaml` Applications. Locally, also run `scripts/aws-mock-seed.sh`
+   once Moto is up **if** the old Secrets still exist; on a truly empty cluster the
+   values must be re-entered in AWS (Moto has no persistence). On AWS this step
+   does not exist: Secrets Manager is the source of truth.
+3. ESO recreates every Secret.
