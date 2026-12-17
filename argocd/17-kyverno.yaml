@@ -18,6 +18,24 @@ spec:
       values: |
         admissionController:
           replicas: 1
+          # Minikube is CPU/memory constrained: give startup and probes more slack so
+          # the pod is not killed while it is still booting.
+          startupProbe:
+            httpGet: {path: /health/liveness, port: 9443, scheme: HTTPS}
+            failureThreshold: 60
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health/liveness, port: 9443, scheme: HTTPS}
+            periodSeconds: 30
+            timeoutSeconds: 15
+            failureThreshold: 5
+          readinessProbe:
+            httpGet: {path: /health/readiness, port: 9443, scheme: HTTPS}
+            periodSeconds: 10
+            timeoutSeconds: 15
+            failureThreshold: 10
         backgroundController:
           enabled: false
         cleanupController:
