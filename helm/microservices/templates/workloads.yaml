@@ -1,8 +1,6 @@
 {{- /*
-One workload per service. With rollout.enabled=false (dev/stage) this renders
-the plain Deployment exactly as before; with rollout.enabled=true (prod) it
-renders an Argo Rollouts Rollout doing a 10% -> 50% -> 100% canary, plus the
-canary Service and the weighted Gateway API HTTPRoute that shifts traffic.
+One workload per service. With rollout.enabled=false (dev/stage) this renders the plain Deployment exactly as before; with rollout.enabled=true (prod) it
+renders an Argo Rollouts Rollout doing a 10% -> 50% -> 100% canary, plus the canary Service and the weighted Gateway API HTTPRoute that shifts traffic.
 */}}
 {{- $services := dict "user-service" .Values.userService "order-service" .Values.orderService }}
 {{- range $name, $svc := $services }}
@@ -71,11 +69,12 @@ spec:
       labels:
         app: {{ $name }}
     spec:
+      serviceAccountName: {{ $name }}
       containers:
         - name: {{ $name }}
           image: "{{ $svc.image.repository }}:{{ $svc.image.tag }}"
           imagePullPolicy: {{ $svc.image.pullPolicy }}
-          {{- include "microservices.dbEnv" $ | nindent 10 }}
+          {{- include "microservices.containerEnv" (list $ $svc) | nindent 10 }}
           ports:
             - containerPort: {{ $svc.containerPort }}
 {{- if $.Values.rollout.enabled }}
@@ -146,7 +145,7 @@ spec:
         - name: {{ $name }}
           image: "{{ $s.image.repository }}:{{ $s.image.tag }}"
           imagePullPolicy: {{ $s.image.pullPolicy | default "IfNotPresent" }}
-          {{- include "microservices.dbEnv" $ | nindent 10 }}
+          {{- include "microservices.containerEnv" (list $ $s) | nindent 10 }}
 ---
 # Argo CD PostSync hook: fails the sync (and notifies) if the singleton is not
 # healthy after the Recreate rollout, as judged by Prometheus.

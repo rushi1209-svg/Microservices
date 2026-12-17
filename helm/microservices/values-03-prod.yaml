@@ -18,6 +18,11 @@ database:
   enabled: true
   name: appdb_prod
   user: app_prod
+  remoteKey: microservices/prod/db-credentials
 
 rollout:
   enabled: true
+
+secrets:
+  external:
+    enabled: true

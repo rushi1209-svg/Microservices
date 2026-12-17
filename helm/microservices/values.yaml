@@ -39,9 +39,31 @@ orderService:
     analysis:
       template: http-canary
 
+# Non-secret configuration (feature flags, URLs, topic names). Rendered as plain
+# container env vars; override per environment in values-0x-*.yaml, or per service
+# under userService.config / orderService.config. Reviewed and versioned like code.
+# NEVER put secrets here: they come from AWS Secrets Manager via ExternalSecret.
+# Example:
+#   config:
+#     LOG_LEVEL: info
+#     FEATURE_NEW_CHECKOUT: "false"
+#   orderService:
+#     config:
+#       EVENTS_TOPIC: orders.v1
+config: {}
+
+# Secrets come only from AWS Secrets Manager. When enabled, the chart renders an
+# ExternalSecret that External Secrets Operator syncs into the Secret named by
+# database.secretName. The ClusterSecretStore is defined in external-secrets/.
+secrets:
+  external:
+    enabled: false
+    store: aws-secrets-manager
+    refreshInterval: 5m
+
 # PostgreSQL connection. Disabled by default; the per-environment values files
 # enable it and set the database name and user. The password is read from the
-# Secret named below (create it in the environment's namespace).
+# Secret named below (synced from AWS Secrets Manager by the ExternalSecret).
 database:
   enabled: false
   host: postgres.database.svc.cluster.local
@@ -50,6 +72,9 @@ database:
   user: ""
   secretName: db-credentials
   secretKey: password
+  # AWS Secrets Manager secret (a JSON object) and the property holding the password.
+  remoteKey: ""
+  remoteProperty: password
 
 # Progressive delivery with Argo Rollouts. When enabled, the services are
 # Rollouts (canary via Gateway API + Kong) instead of plain Deployments.
