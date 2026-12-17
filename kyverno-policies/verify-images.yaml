@@ -1,0 +1,34 @@
+# Only images signed by our own GitHub Actions workflow may run. The signature is
+# the keyless cosign signature made in .github/workflows/docker-build-push.yaml
+# (Phase B). Audit = violations are reported, nothing is blocked. To enforce, change
+# failureAction to Enforce.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-image-signatures
+spec:
+  background: false
+  webhookConfiguration:
+    failurePolicy: Ignore
+  rules:
+    - name: verify-cosign-signature
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: [dev, stage, prod]
+      verifyImages:
+        - imageReferences:
+            - "rushi1209/*"
+            - "docker.io/rushi1209/*"
+          failureAction: Audit
+          mutateDigest: false
+          verifyDigest: false
+          required: true
+          attestors:
+            - entries:
+                - keyless:
+                    issuer: https://token.actions.githubusercontent.com
+                    subjectRegExp: ^https://github.com/rushi1209-svg/Microservices/\.github/workflows/docker-build-push\.yaml@refs/heads/main$
+                    rekor:
+                      url: https://rekor.sigstore.dev

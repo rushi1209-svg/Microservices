@@ -70,10 +70,22 @@ spec:
         app: {{ $name }}
     spec:
       serviceAccountName: {{ $name }}
+      securityContext:
+        {{- include "microservices.podSecurityContext" . | nindent 8 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       containers:
         - name: {{ $name }}
           image: "{{ $svc.image.repository }}:{{ $svc.image.tag }}"
           imagePullPolicy: {{ $svc.image.pullPolicy }}
+          securityContext:
+            {{- include "microservices.containerSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml ($svc.resources | default $.Values.resources) | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           {{- include "microservices.containerEnv" (list $ $svc) | nindent 10 }}
           ports:
             - containerPort: {{ $svc.containerPort }}
@@ -141,10 +153,23 @@ spec:
       labels:
         app: {{ $name }}
     spec:
+      securityContext:
+        {{- include "microservices.podSecurityContext" . | nindent 8 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
       containers:
         - name: {{ $name }}
           image: "{{ $s.image.repository }}:{{ $s.image.tag }}"
           imagePullPolicy: {{ $s.image.pullPolicy | default "IfNotPresent" }}
+          securityContext:
+            {{- include "microservices.containerSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml ($s.resources | default $.Values.resources) | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+| default "IfNotPresent" }}
           {{- include "microservices.containerEnv" (list $ $s) | nindent 10 }}
 ---
 # Argo CD PostSync hook: fails the sync (and notifies) if the singleton is not
