@@ -22,3 +22,7 @@ database:
 
 rollout:
   enabled: true
+
+secrets:
+  external:
+    enabled: true

@@ -17,7 +17,7 @@ AWS Secrets Manager ──(IAM / Pod Identity)── ESO ──▶ Kubernetes Se
 | Kubernetes Secret | Namespace | AWS secret (JSON) | ExternalSecret defined in |
 |---|---|---|---|
 | `db-credentials` | dev, stage | `microservices/<env>/db-credentials` `{password}` | the Helm chart (`templates/externalsecret.yaml`) |
-| `db-credentials` | prod | `microservices/prod/db-credentials` | **still a SealedSecret**, see "Prod" below |
+| `db-credentials` | prod | `microservices/prod/db-credentials` `{password}` | the Helm chart (on the `production` branch) |
 | `grafana-admin` | monitoring | `microservices/infra/grafana-admin` | `external-secrets/` |
 | `grafana-postgres` | monitoring | `microservices/infra/grafana-postgres` | `external-secrets/` |
 | `alertmanager-config` | monitoring | `microservices/infra/alertmanager-config` | `external-secrets/` |
@@ -93,22 +93,24 @@ Add keys under `config:` in a values file (shared), or under `userService.config
 ## Adopting a hand-made Secret into ESO (no value change)
 
 ```
-kubectl -n <ns> delete sealedsecret <name> --cascade=orphan   # only if it was sealed; keeps the Secret
-scripts/aws-mock-seed.sh <ns> <name> microservices/<path>      # copy its value into AWS
+# (if it was a SealedSecret: kubectl -n <ns> delete sealedsecret <name> --cascade=orphan, which keeps the Secret)
+scripts/aws-mock-seed.sh <ns> <name> microservices/<path>      # copy its value into AWS (local mock)
 kubectl apply -f external-secrets/<name>.yaml                  # ESO adopts it in place
 ```
 Verify the data hash is unchanged before and after.
 
-## Prod (still on Sealed Secrets)
+## History: Sealed Secrets (retired)
 
-Prod's Argo CD app tracks the **`production`** branch, which does not have the new
-chart yet. Until it does, prod's `db-credentials` stays a SealedSecret
-(`secrets/prod/`, applied by the `sealed-secrets-config` app) and the Sealed Secrets
-controller must keep running. To finish: promote the chart and
-`values-03-prod.yaml` (`secrets.external.enabled: true`) to `production`, delete the
-SealedSecret with `--cascade=orphan`, let ESO adopt the Secret, then remove
-`secrets/`, `argocd/12-*`, `argocd/13-*` and `scripts/kubeseal.sh`,
-`scripts/seal-existing.sh`. Keep the controller's private-key backup until then.
+Secrets were first committed as encrypted SealedSecrets (commit `5d10549` and
+after), then moved to AWS Secrets Manager + ESO: cluster-level, dev and stage on
+`main`, prod after the chart was promoted to the `production` branch (a patch of
+only the chart changes, not a merge, because `production` has its own prod-only
+commits). Each secret was adopted **in place** with no value change: delete the
+SealedSecret with `--cascade=orphan` (keeps the Secret), apply the ExternalSecret,
+confirm the data hash is identical. The Sealed Secrets controller, its Applications
+and `secrets/` are gone from the repo. Old SealedSecret files are still in Git
+history and can only be decrypted with the controller's old private key; keep that
+key backup offline for as long as you might need to read the history, then destroy it.
 
 ## `microservices-repo` stays manual
 
