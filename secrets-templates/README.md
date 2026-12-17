@@ -1,78 +1,139 @@
-# Monitoring secrets (created by hand, never committed)
+# Secrets runbook (Sealed Secrets)
 
-Run these BEFORE syncing the monitoring-stack app, otherwise the Grafana and
-Alertmanager pods cannot start (their Secrets are missing).
+Secrets live in Git as **SealedSecrets** (encrypted with the cluster's public key)
+under `secrets/<namespace>/<name>.sealedsecret.yaml`. The Argo CD app
+`sealed-secrets-config` applies them and the controller (`kube-system`) decrypts
+them into normal Secrets. Nothing is created with `kubectl create secret` any more.
 
-```
-kubectl -n monitoring create secret generic grafana-admin \
-  --from-literal=admin-user=admin \
-  --from-literal=admin-password='<choose-a-strong-password>'
+| Secret | Namespace | Keys | Consumed by |
+|---|---|---|---|
+| `grafana-admin` | monitoring | `admin-user`, `admin-password` | Grafana |
+| `grafana-postgres` | monitoring | `password` | Grafana SQL data source (= `grafana-ro-password`) |
+| `alertmanager-config` | monitoring | `alertmanager.yaml` | Alertmanager |
+| `postgres-credentials` | database | `postgres-password`, `grafana-ro-password`, `exporter-password`, `app-{dev,stage,prod}-password` | PostgreSQL, postgres-exporter |
+| `db-credentials` | dev / stage / prod | `password` | user-service, order-service (= `app-<env>-password`) |
+| `argo-rollouts-notification-secret` | argo-rollouts | `email-username`, `email-password` | Rollouts abort e-mail |
+| `microservices-repo` | argocd | - | **Not sealed yet.** Local file `argocd/github-repo-secret.yaml` (gitignored); apply by hand on a new cluster. |
 
-# copy alertmanager.yaml.example -> alertmanager.yaml, fill it in, then:
-kubectl -n monitoring create secret generic alertmanager-config \
-  --from-file=alertmanager.yaml=alertmanager.yaml
-# then delete the filled-in alertmanager.yaml
-```
+## Tools
 
-Grafana is exposed through ingress-nginx at http://grafana.local. Add
-`127.0.0.1 grafana.local` to `C:\Windows\System32\drivers\etc\hosts` and run
-`minikube tunnel` (Docker driver), or use
-`kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80`.
-
-## PostgreSQL secrets
-
-Create these BEFORE syncing the `database` app and before applying the updated
-`monitoring-stack` (Grafana's pod needs `grafana-postgres` to start).
+Windows Application Control blocks downloaded `.exe` files, so `kubeseal` runs in
+Docker. The Linux binary is cached in `.tools/` (gitignored).
 
 ```
-kubectl create namespace database
-GRAFANA_RO_PW=$(openssl rand -hex 16)
-kubectl -n database create secret generic postgres-credentials \
-  --from-literal=postgres-password=$(openssl rand -hex 16) \
-  --from-literal=grafana-ro-password=$GRAFANA_RO_PW \
-  --from-literal=exporter-password=$(openssl rand -hex 16)
-kubectl -n monitoring create secret generic grafana-postgres \
-  --from-literal=password=$GRAFANA_RO_PW
+# seal a brand-new secret (namespace, name, key=value ...; key=@file reads a file)
+scripts/kubeseal.sh <ns> <name> key=value > secrets/<ns>/<name>.sealedsecret.yaml
+
+# re-seal a live secret, optionally replacing keys (rotation)
+scripts/seal-existing.sh <ns> <name> [key=value | key=@file ...]
 ```
 
-The init script (database/postgres.yaml) only runs when the data volume is
-empty, so changing these passwords later also needs the DB roles updated.
+Sealing is offline: it only needs `secrets/pub-cert.pem` (public, safe to commit).
+SealedSecrets are bound to **name + namespace**: the same value in dev/stage/prod
+must be sealed once per namespace.
 
-## Per-environment application database logins
+## Rotating a secret: the general flow
 
-Each environment has its own database (`appdb_dev`, `appdb_stage`, `appdb_prod`)
-and a read-only login (`app_dev`, ...). Create the passwords BEFORE syncing, because
-the StatefulSet and the service pods reference these Secrets:
+1. `scripts/seal-existing.sh <ns> <name> <key>=$(openssl rand -hex 16)`
+2. Commit and push `secrets/<ns>/<name>.sealedsecret.yaml` to `main`.
+3. Argo CD syncs it; the controller updates the Secret (check
+   `kubectl -n <ns> get sealedsecret <name>` shows `SYNCED True`).
+4. Apply the **follow-up** below. Pods read Secrets as env vars at start-up, so
+   they must be restarted, and a database password also has to be changed inside
+   PostgreSQL (the init scripts only run on an empty volume and never alter an
+   existing role).
 
+### Follow-ups per secret
+
+**`db-credentials` (an app environment, e.g. prod) + `app-<env>-password`**
+Both secrets hold the same value, so rotate both with the *same* new value.
 ```
-for e in dev stage prod; do
-  PW=$(openssl rand -hex 16)
-  kubectl -n database patch secret postgres-credentials --type merge \
-    -p "{\"stringData\":{\"app-$e-password\":\"$PW\"}}"
-  kubectl -n $e create secret generic db-credentials --from-literal=password=$PW
+PW=$(openssl rand -hex 16)
+scripts/seal-existing.sh database postgres-credentials app-prod-password=$PW
+scripts/seal-existing.sh prod db-credentials password=$PW
+# commit + push, wait for both to sync, then:
+kubectl -n database exec postgres-0 -- psql -U postgres -c "ALTER ROLE app_prod PASSWORD '$PW'"
+# dev / stage run Deployments:
+kubectl -n dev rollout restart deploy
+# prod runs Argo Rollouts (no Deployments); restartAt needs no plugin:
+for r in user-service order-service; do
+  kubectl -n prod patch rollout $r --type merge -p "{\"spec\":{\"restartAt\":\"$(date -u +%FT%TZ)\"}}"
 done
 ```
+Between the secret syncing and the restart, running pods keep working on their
+open connections; only *new* connections need the new password.
 
-On a volume that already has data, create the databases and logins once after the
-StatefulSet restarts (the script is idempotent):
+**`grafana-ro-password` + `grafana-postgres`** (same value)
+`ALTER ROLE grafana_ro PASSWORD '...'`, then
+`kubectl -n monitoring rollout restart deploy/monitoring-grafana`.
 
+**`exporter-password`**
+`ALTER ROLE exporter PASSWORD '...'`, then
+`kubectl -n database rollout restart deploy/postgres-exporter`.
+
+**`postgres-password` (superuser)**
+`ALTER ROLE postgres PASSWORD '...'`, then restart the StatefulSet
+(`kubectl -n database rollout restart sts/postgres`) so its env matches.
+
+**`grafana-admin`**
+Grafana only reads the admin password on its first start; afterwards it is stored
+in its database. Changing the Secret alone is not enough: also run
+`kubectl -n monitoring exec deploy/monitoring-grafana -c grafana -- grafana cli admin reset-admin-password '<new>'`
+(or change it in the UI), and keep the Secret in step.
+
+**`alertmanager-config`**
+Edit your local, gitignored `alertmanager.yaml` (start from
+`alertmanager.yaml.example`), then
+`scripts/seal-existing.sh monitoring alertmanager-config alertmanager.yaml=@alertmanager.yaml`,
+commit, push, and delete the plaintext file. The operator reloads the config on its own.
+
+**`argo-rollouts-notification-secret`**
+After the Secret updates, restart the controller:
+`kubectl -n argo-rollouts rollout restart deploy/argo-rollouts`. Note: the SMTP
+login stored there is currently rejected (see POC-06 section 9.4). Set
+`rollout.notifyEmail` in `values-03-prod.yaml` on the `production` branch and a
+reachable Prometheus URL in `argocd/07-argo-rollouts.yaml`.
+
+## Adopting a hand-made Secret
+
+The controller will not overwrite a Secret it does not own. To bring an existing
+one under management **without changing its value**:
 ```
-kubectl -n database exec postgres-0 -- sh /docker-entrypoint-initdb.d/20-app-databases.sh
+scripts/seal-existing.sh <ns> <name>
+kubectl -n <ns> annotate secret <name> sealedsecrets.bitnami.com/managed=true --overwrite
+kubectl apply -f secrets/<ns>/<name>.sealedsecret.yaml   # or commit and let Argo CD apply it
 ```
 
-## Argo Rollouts notification secret
+## The controller key (do not lose it)
 
-Needed for the "rollout aborted" email (argocd/07-argo-rollouts.yaml). Create it
-BEFORE relying on abort notifications; the controller itself runs without it.
+The controller's private key is the only way to decrypt what is in Git. If the
+cluster is lost without a copy, every SealedSecret is unrecoverable and all
+values must be recreated.
 
-```
-kubectl -n argo-rollouts create secret generic argo-rollouts-notification-secret \
-  --from-literal=email-username='<smtp-username>' \
-  --from-literal=email-password='<smtp-app-password>'
-```
+- Backup (kept **outside** the repo, never committed):
+  `kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key -o yaml > master-key-backup.yaml`
+  Store it offline (password manager / encrypted drive).
+- The controller adds a new key about every 30 days (old ones are kept). Old
+  SealedSecrets still decrypt, but anything sealed after a renewal needs the new
+  key, so **refresh the backup** and re-fetch the cert afterwards:
+  `kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key=active -o jsonpath='{.items[0].data.tls\.crt}' | base64 -d > secrets/pub-cert.pem`
+- Restore on a rebuilt cluster: install the controller (Argo app `sealed-secrets`),
+  `kubectl apply -f master-key-backup.yaml`, then
+  `kubectl -n kube-system rollout restart deploy/sealed-secrets-controller`.
 
-Then set `rollout.notifyEmail` (recipient) in `helm/microservices/values-03-prod.yaml`
-on the `production` branch, and replace the placeholder `prometheus.local` host in
-the notification template in argocd/07-argo-rollouts.yaml with a reachable
-Prometheus URL. The controller reads the Secret at start-up: restart it after
-creating the Secret (`kubectl -n argo-rollouts rollout restart deploy/argo-rollouts`).
+## Rebuilding a cluster
+
+1. Install Argo CD, then create the repo credential by hand:
+   `kubectl apply -f argocd/github-repo-secret.yaml` (local, gitignored file).
+2. Apply `argocd/12-sealed-secrets.yaml`, restore the controller key (above).
+3. Apply the remaining `argocd/*.yaml` Applications. `sealed-secrets-config`
+   recreates every Secret; no `kubectl create secret` needed.
+
+## Notes
+
+- Dev, stage and prod each have their own database (`appdb_*`) and read-only
+  login (`app_*`); Grafana is exposed at http://grafana.local through ingress-nginx
+  (add `127.0.0.1 grafana.local` to the hosts file and run `minikube tunnel`, or
+  `kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80`).
+- To add a new secret: seal it into `secrets/<ns>/`, commit, push. Argo CD does
+  the rest.
