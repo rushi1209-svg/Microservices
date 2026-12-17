@@ -13,7 +13,7 @@ them into normal Secrets. Nothing is created with `kubectl create secret` any mo
 | `postgres-credentials` | database | `postgres-password`, `grafana-ro-password`, `exporter-password`, `app-{dev,stage,prod}-password` | PostgreSQL, postgres-exporter |
 | `db-credentials` | dev / stage / prod | `password` | user-service, order-service (= `app-<env>-password`) |
 | `argo-rollouts-notification-secret` | argo-rollouts | `email-username`, `email-password` | Rollouts abort e-mail |
-| `microservices-repo` | argocd | - | **Not sealed yet.** Local file `argocd/github-repo-secret.yaml` (gitignored); apply by hand on a new cluster. |
+| `microservices-repo` | argocd | `type`, `url`, `username`, `password` | Argo CD's Git credential. **Deliberately not sealed**, see below. |
 
 ## Tools
 
@@ -136,6 +136,31 @@ values must be recreated.
 - Restore on a rebuilt cluster: install the controller (Argo app `sealed-secrets`),
   `kubectl apply -f master-key-backup.yaml`, then
   `kubectl -n kube-system rollout restart deploy/sealed-secrets-controller`.
+
+## The one secret that stays manual: `microservices-repo`
+
+This is the GitHub username and token Argo CD uses to read this repo. It is kept
+as a local, gitignored file (`argocd/github-repo-secret.yaml`) and applied by hand.
+It is **not** sealed on purpose:
+
+- **Bootstrap loop.** The SealedSecret for it would live in Git, and Argo CD needs
+  this credential to read Git. On a new cluster it would have to be applied by
+  hand anyway, so sealing saves no manual step.
+- **Blast radius.** If it breaks, Argo CD cannot read the repo, including the
+  `secrets/` folder, and cannot repair itself.
+- **Extra work.** The Secret needs the label
+  `argocd.argoproj.io/secret-type: repository`, which `seal-existing.sh` does not
+  carry into the template.
+
+Keep a copy of the token's value in a password manager. To rotate it: create the
+new token in GitHub, edit the local file, `kubectl apply -f` it, then check
+`argocd repo list` (or the Argo CD UI, Settings > Repositories) shows it as
+Successful, and revoke the old token.
+
+The repository is public, so Argo CD may be able to read it without any
+credential; the token is then only needed for private access. This has not been
+tested. Do not delete the Secret to find out without first checking that all
+Applications stay `Synced`.
 
 ## Rebuilding a cluster
 
