@@ -73,28 +73,16 @@ jobs:
 
       # GATE: a committed secret or a fixable HIGH/CRITICAL vulnerability in the
       # npm lockfiles fails the build.
+      # Trivy runs from a digest-pinned container image through
+      # .github/scripts/trivy.sh (no third-party Action in the security gate).
       - name: Scan for committed secrets and vulnerable dependencies
-        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
-        with:
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln,secret
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
-          skip-dirs: node_modules,.tools
+        run: bash .github/scripts/trivy.sh fs . gate
 
       # REPORT ONLY: Kubernetes/Helm/Dockerfile misconfigurations (pod security
       # settings). Fixing these is enforced later by admission policy (POC-07
       # Phase C); until then they are visible but do not block delivery.
       - name: Report manifest misconfigurations (non-blocking)
-        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
-        with:
-          scan-type: config
-          scan-ref: .
-          severity: HIGH,CRITICAL
-          exit-code: '0'
-          skip-dirs: node_modules,.tools
+        run: bash .github/scripts/trivy.sh config . report
 
   build-and-push:
     needs: [test, repo-scan]
@@ -163,22 +151,10 @@ jobs:
 
       # ---- 2. GATE: fixable HIGH/CRITICAL vulnerabilities block the push ----
       - name: Scan User Service image
-        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
-        with:
-          image-ref: scan/user-service:${{ github.sha }}
-          scanners: vuln
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
+        run: bash .github/scripts/trivy.sh image "scan/user-service:${GITHUB_SHA}" gate
 
       - name: Scan Order Service image
-        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
-        with:
-          image-ref: scan/order-service:${{ github.sha }}
-          scanners: vuln
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
+        run: bash .github/scripts/trivy.sh image "scan/order-service:${GITHUB_SHA}" gate
 
       # ---- 3. Push (only reached when both scans passed). Layers come from the
       # cache, so this does not rebuild. Only the immutable commit-SHA tag is
