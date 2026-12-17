@@ -12,26 +12,32 @@ on:
 
   workflow_dispatch:
 
+# Least privilege by default: jobs that need more ask for it themselves.
 permissions:
-  contents: write
+  contents: read
 
 # Prevent two runs of this workflow from updating main at the same time.
 concurrency:
   group: microservices-main-image-update
   cancel-in-progress: false
 
+# Third-party actions are pinned to full commit SHAs (the tag in the comment is
+# the version). A tag can be moved to malicious code; a SHA cannot.
+# Dependabot (.github/dependabot.yml) proposes updates.
 jobs:
-  
+
   test:
     name: Run API Tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -55,19 +61,61 @@ jobs:
         working-directory: Order-service
         run: npm test
 
-  build-and-push:
-    needs: test
+  repo-scan:
+    name: Scan Repository (secrets, dependencies, manifests)
     runs-on: ubuntu-latest
- 
+    permissions:
+      contents: read
+
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      # GATE: a committed secret or a fixable HIGH/CRITICAL vulnerability in the
+      # npm lockfiles fails the build.
+      - name: Scan for committed secrets and vulnerable dependencies
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          skip-dirs: node_modules,.tools
+
+      # REPORT ONLY: Kubernetes/Helm/Dockerfile misconfigurations (pod security
+      # settings). Fixing these is enforced later by admission policy (POC-07
+      # Phase C); until then they are visible but do not block delivery.
+      - name: Report manifest misconfigurations (non-blocking)
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: '0'
+          skip-dirs: node_modules,.tools
+
+  build-and-push:
+    needs: [test, repo-scan]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # commit the DEV image-tag update to main
+      id-token: write   # keyless cosign signing (GitHub OIDC identity)
+
+    env:
+      USER_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/user_service
+      ORDER_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/order-service
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           # Fetch full history so the workflow can safely rebase onto latest main.
           fetch-depth: 0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Verify Docker Hub Secrets
         env:
@@ -87,28 +135,113 @@ jobs:
           echo "Docker Hub secrets found."
 
       - name: Login to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and Push User Service
-        uses: docker/build-push-action@v6
+      # ---- 1. Build both images locally (nothing is pushed yet) ----
+      - name: Build User Service image (local, for scanning)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ./User-service
+          load: true
+          provenance: false
+          tags: scan/user-service:${{ github.sha }}
+          cache-from: type=gha,scope=user-service
+          cache-to: type=gha,scope=user-service,mode=max
+
+      - name: Build Order Service image (local, for scanning)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ./Order-service
+          load: true
+          provenance: false
+          tags: scan/order-service:${{ github.sha }}
+          cache-from: type=gha,scope=order-service
+          cache-to: type=gha,scope=order-service,mode=max
+
+      # ---- 2. GATE: fixable HIGH/CRITICAL vulnerabilities block the push ----
+      - name: Scan User Service image
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          image-ref: scan/user-service:${{ github.sha }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Scan Order Service image
+        uses: aquasecurity/trivy-action@b6643a29fecd7f34b3597bc6acb0a98b03d33ff8 # v0.33.1
+        with:
+          image-ref: scan/order-service:${{ github.sha }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+      # ---- 3. Push (only reached when both scans passed). Layers come from the
+      # cache, so this does not rebuild. Only the immutable commit-SHA tag is
+      # pushed; ":latest" is gone so no deployment can drift. ----
+      - name: Push User Service
+        id: push-user
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: ./User-service
           push: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/user_service:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/user_service:${{ github.sha }}
+          provenance: false
+          tags: ${{ env.USER_IMAGE }}:${{ github.sha }}
+          cache-from: type=gha,scope=user-service
 
-      - name: Build and Push Order Service
-        uses: docker/build-push-action@v6
+      - name: Push Order Service
+        id: push-order
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: ./Order-service
           push: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/order-service:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/order-service:${{ github.sha }}
+          provenance: false
+          tags: ${{ env.ORDER_IMAGE }}:${{ github.sha }}
+          cache-from: type=gha,scope=order-service
+
+      # ---- 4. SBOM for each pushed image (also kept as a build artifact) ----
+      - name: Generate User Service SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.USER_IMAGE }}@${{ steps.push-user.outputs.digest }}
+          format: cyclonedx-json
+          output-file: sbom-user-service.cdx.json
+          artifact-name: sbom-user-service.cdx.json
+
+      - name: Generate Order Service SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.ORDER_IMAGE }}@${{ steps.push-order.outputs.digest }}
+          format: cyclonedx-json
+          output-file: sbom-order-service.cdx.json
+          artifact-name: sbom-order-service.cdx.json
+
+      # ---- 5. Sign by digest (keyless) and attach the SBOM as a signed
+      # attestation. The signing identity is this workflow, so an admission
+      # policy can require "built by this repo's pipeline". ----
+      - name: Install cosign
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+
+      - name: Sign images and attach SBOMs
+        env:
+          USER_DIGEST: ${{ steps.push-user.outputs.digest }}
+          ORDER_DIGEST: ${{ steps.push-order.outputs.digest }}
+        run: |
+          set -euo pipefail
+          for svc in user order; do
+            if [ "$svc" = user ]; then
+              ref="${USER_IMAGE}@${USER_DIGEST}"; sbom=sbom-user-service.cdx.json
+            else
+              ref="${ORDER_IMAGE}@${ORDER_DIGEST}"; sbom=sbom-order-service.cdx.json
+            fi
+            echo "Signing ${ref}"
+            cosign sign --yes "${ref}"
+            cosign attest --yes --type cyclonedx --predicate "${sbom}" "${ref}"
+          done
 
       
       - name: Update DEV Helm Image Tags
@@ -204,10 +337,12 @@ jobs:
     name: Automatically Promote to STAGE
     needs: build-and-push
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # commit the STAGE image-tag promotion to main
 
     steps:
       - name: Checkout Latest Main
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: main
           fetch-depth: 0

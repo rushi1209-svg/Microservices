@@ -1,0 +1,38 @@
+# Keeps pinned things from going stale: workflow actions (pinned by SHA), the
+# Node base image, and npm dependencies. Dependabot opens PRs; the CI gate
+# (tests + scans) runs on them like any change.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /User-service
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker
+    directory: /Order-service
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: npm
+    directory: /User-service
+    schedule:
+      interval: weekly
+    groups:
+      npm-user-service:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /Order-service
+    schedule:
+      interval: weekly
+    groups:
+      npm-order-service:
+        patterns: ["*"]
