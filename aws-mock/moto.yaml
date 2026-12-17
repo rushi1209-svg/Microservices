@@ -1,0 +1,36 @@
+# In-memory: a restart loses every secret. Re-seed with scripts/aws-mock-seed.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: moto
+  namespace: aws-mock
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: moto}
+  template:
+    metadata:
+      labels: {app: moto}
+    spec:
+      containers:
+        - name: moto
+          image: motoserver/moto:5.2.7
+          args: ["-H", "0.0.0.0", "-p", "5000"]
+          ports:
+            - containerPort: 5000
+          readinessProbe:
+            httpGet: {path: /moto-api/, port: 5000}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: moto
+  namespace: aws-mock
+spec:
+  selector: {app: moto}
+  ports:
+    - port: 5000
+      targetPort: 5000

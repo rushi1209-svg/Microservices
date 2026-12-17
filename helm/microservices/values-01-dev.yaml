@@ -18,3 +18,4 @@ database:
   enabled: true
   name: appdb_dev
   user: app_dev
+  remoteKey: microservices/dev/db-credentials

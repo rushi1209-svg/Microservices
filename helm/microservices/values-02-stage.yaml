@@ -17,3 +17,4 @@ database:
   enabled: true
   name: appdb_stage
   user: app_stage
+  remoteKey: microservices/stage/db-credentials

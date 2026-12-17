@@ -62,26 +62,40 @@ Create the name of the service account to use
 {{- end }}
 
 {{/*
-Database connection environment for the services. Rendered only when
-database.enabled is true, so environments without a database are unaffected.
-The password is read from a Secret created outside Git.
+Container environment. Called as: include "microservices.containerEnv" (list $ $svc)
+
+1. Database connection (when database.enabled). The password comes from a Secret
+   that the chart's ExternalSecret syncs from AWS Secrets Manager; nothing secret
+   is in Git.
+2. Non-secret configuration (feature flags, URLs, topic names) from the values
+   files: top-level `config` merged with the service's own `config`, so changes
+   are reviewed and versioned like code. Secrets must NEVER go in `config`.
 */}}
-{{- define "microservices.dbEnv" -}}
-{{- if .Values.database.enabled }}
+{{- define "microservices.containerEnv" -}}
+{{- $ctx := index . 0 }}
+{{- $svc := index . 1 }}
+{{- $config := mergeOverwrite (deepCopy ($ctx.Values.config | default dict)) ($svc.config | default dict) }}
+{{- if or $ctx.Values.database.enabled $config }}
 env:
+  {{- if $ctx.Values.database.enabled }}
   - name: DB_HOST
-    value: {{ .Values.database.host | quote }}
+    value: {{ $ctx.Values.database.host | quote }}
   - name: DB_PORT
-    value: {{ .Values.database.port | quote }}
+    value: {{ $ctx.Values.database.port | quote }}
   - name: DB_NAME
-    value: {{ required "database.name is required when database.enabled" .Values.database.name | quote }}
+    value: {{ required "database.name is required when database.enabled" $ctx.Values.database.name | quote }}
   - name: DB_USER
-    value: {{ required "database.user is required when database.enabled" .Values.database.user | quote }}
+    value: {{ required "database.user is required when database.enabled" $ctx.Values.database.user | quote }}
   - name: DB_PASSWORD
     valueFrom:
       secretKeyRef:
-        name: {{ .Values.database.secretName }}
-        key: {{ .Values.database.secretKey }}
+        name: {{ $ctx.Values.database.secretName }}
+        key: {{ $ctx.Values.database.secretKey }}
+  {{- end }}
+  {{- range $k, $v := $config }}
+  - name: {{ $k }}
+    value: {{ $v | quote }}
+  {{- end }}
 {{- end }}
 {{- end }}
 

@@ -1,0 +1,23 @@
+# LOCAL ONLY: Moto, an in-memory AWS API emulator, stands in for AWS Secrets Manager
+# on Minikube. Values are seeded by scripts/aws-mock-seed.sh, never from Git.
+# Delete this Application on EKS.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: aws-mock
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/rushi1209-svg/Microservices.git
+    targetRevision: main
+    path: aws-mock
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: aws-mock
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
