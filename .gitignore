@@ -4,3 +4,6 @@ argocd/github-repo-secret.yaml
 # Node.js dependencies
 **/node_modules/
 alertmanager.yaml
+
+# Local tool cache and scratch for secret sealing (never commit)
+.tools/
