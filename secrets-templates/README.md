@@ -63,6 +63,22 @@ done
 Between the secret syncing and the restart, running pods keep working on their
 open connections; only *new* connections need the new password.
 
+Verify after `ALTER ROLE` (tested on dev): the new password must log in and a wrong
+one must not. **Connect through the service address**, not `localhost`: PostgreSQL's
+`pg_hba.conf` trusts `local` and `127.0.0.1` connections, so a test run inside
+`postgres-0` against localhost passes with *any* password and proves nothing.
+```
+kubectl -n database exec postgres-0 -- env PGPASSWORD='<password>' \
+  psql -h postgres.database.svc.cluster.local -U app_prod -d appdb_prod -tAc "select 'OK'"
+```
+Then check the services answer (`wget` is available in the pods; the ports differ):
+```
+kubectl -n <env> exec deploy/user-service  -- wget -qO- http://127.0.0.1:3000/users
+kubectl -n <env> exec deploy/order-service -- wget -qO- http://127.0.0.1:3001/orders
+```
+In prod, the Rollouts have no Deployment: use `kubectl -n prod get pods` to find a
+pod and `kubectl -n prod exec <pod> -- ...` instead of `deploy/...`.
+
 **`grafana-ro-password` + `grafana-postgres`** (same value)
 `ALTER ROLE grafana_ro PASSWORD '...'`, then
 `kubectl -n monitoring rollout restart deploy/monitoring-grafana`.
