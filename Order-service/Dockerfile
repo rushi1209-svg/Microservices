@@ -1,6 +1,10 @@
 # Node 22 (active LTS; Node 18 is end-of-life and carried most of the scanner findings).
 FROM node:22-alpine
 
+# Pull in Alpine security fixes released after the base image was built (busybox
+# CVE-2026-124747 was fixed in 1.38.0-r12 before node:22-alpine picked it up).
+RUN apk upgrade --no-cache
+
 # Production mode: no devDependencies, no dev-only code paths.
 ENV NODE_ENV=production
 
