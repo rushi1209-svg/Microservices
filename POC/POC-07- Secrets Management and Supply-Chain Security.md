@@ -19,14 +19,14 @@ POC-07 removes secrets from Git and makes the build pipeline produce images that
 
 - All 14 Argo CD Applications are `Synced` and `Healthy`. Dev, stage and prod pods are Running.
 - Dev, stage and prod read `db-credentials` from an `ExternalSecret`. Sealed Secrets has been removed from the cluster and the repository.
-- Dev and stage run the Phase B images (Node 22, non-root) and the Phase C pod hardening.
-- Prod runs the secrets change (ExternalSecret and per-service ServiceAccounts). It still runs the pre-Phase-B image, because prod is promoted on its own `production` branch.
+- Dev, stage and prod all run the Phase B images (Node 22, non-root, cosign-signed) and the Phase C pod hardening. Prod was promoted through its own `production` branch with a canary (section 6.1).
+- The image in prod is `5d860b52044a4043fae414447f03e77f0f48b892`, which also carries the Alpine busybox fix (section 5.5).
 
 **Not done**
 
 - The AWS side (Secrets Manager, replication, rotation Lambda, ESO role, Pod Identity, the S3 role) is validated with `terraform validate` only. It has never been applied to a real account.
 - Kyverno admission policies and NetworkPolicies (Phases C and D of the plan). Section 8 explains why.
-- Deploy-by-digest, and a signed prod image.
+- Deploy-by-digest.
 
 ## 2. Requirement
 
@@ -126,6 +126,7 @@ test → repo-scan → build-and-push → promote-stage
 | npm and npx removed from the runtime image | The service runs `node app.js`; npm's bundled packages were the last findings. |
 | `USER node`, `NODE_ENV=production` | Runs as non-root (uid 1000). |
 | `.dockerignore` added | Keeps `node_modules`, tests, `.git` and docs out of the build. |
+| `apk upgrade --no-cache` after `FROM` | Picks up Alpine security fixes that were released after the base image was built (section 5.5). |
 
 Result for each image, measured with Trivy: **64 HIGH/CRITICAL findings before, 0 after.**
 
@@ -140,6 +141,15 @@ Result for each image, measured with Trivy: **64 HIGH/CRITICAL findings before, 
 
 A GitHub token sits in the local file `argocd/github-repo-secret.yaml`. I checked that it is gitignored, was never tracked, and is not in history or in a clean CI checkout. It should still be replaced with a scoped, expiring token.
 
+### 5.5 A base-image CVE blocked the pipeline
+
+A later run failed at the Trivy image gate on the User Service (the Order Service was skipped, so nothing was pushed or deployed). Trivy reported 3 HIGH findings, all in the Alpine layer of `node:22-alpine`: `busybox`, `busybox-binsh` and `ssl_client` at `1.38.0-r9`. They share CVE-2026-124747, a heap overflow in busybox `wget`. A fix existed (`1.38.0-r12`), but the base image tag had not been rebuilt with it yet. No application code had changed; a new CVE was published against the base image.
+
+- **Diagnosis:** the run page only showed "Total: 3 (HIGH: 3)". The package list came from building the image locally and running the same pinned Trivy gate.
+- **Fix:** `RUN apk upgrade --no-cache` after `FROM node:22-alpine` in both Dockerfiles (the Order Service shares the base image and would have failed next). Both images were rebuilt and passed the gate, with the packages now at `1.38.0-r13`.
+- **Also:** `actions/checkout` and `actions/setup-node` were bumped to v7.0.1 and v7.2.0 (Node 24, still pinned to commit SHAs) to remove the Node 20 deprecation warning.
+- **Lesson:** the gate can fail on a commit that changes nothing in the image, so a scheduled weekly rebuild is worth adding (section 9).
+
 ## 6. Phase C (partial) — Pod hardening in the chart
 
 `helm/microservices/templates/_helpers.tpl` and `workloads.yaml` now set, for every service and singleton:
@@ -150,6 +160,16 @@ A GitHub token sits in the local file `argocd/github-repo-secret.yaml`. I checke
 - Default CPU/memory requests and a memory limit (`resources` in `values.yaml`, overridable per service)
 
 Both images were run in Docker with these restrictions and served requests before the change was pushed. Dev pods in the cluster show the settings applied.
+
+### 6.1 Prod release of the signed image
+
+Prod is promoted separately, from the `production` branch, so it had stayed on a pre-Phase-B image. It was released in two steps:
+
+1. The first release (`c557545e…`) brought the hardened chart and the Phase B image to prod. Both images were verified with cosign against the workflow identity before the tags were changed.
+2. The first canary aborted: the latency AnalysisRun `http-p95-latency-ms` returned "no data" because `histogram_quantile` over Kong metrics is empty when no traffic series exists. The query in `analysis-templates.yaml` now ends with `or vector(0)`, and the canary passed on the retry.
+3. After the busybox fix, the image `5d860b52…` was released the same way: cosign verification, then the two tags in `values-03-prod.yaml`. The canary ran 10 % → 50 % → 100 % with every AnalysisRun Successful and ended Healthy at step 9.
+
+In prod, each service runs 3 pods as uid 1000 on the new image, with busybox at `1.38.0-r13`, and the Argo CD app is Synced and Healthy.
 
 ## 7. Repository changes at a glance
 
@@ -168,8 +188,9 @@ Both images were run in Docker with these restrictions and served requests befor
 ## 9. Next steps
 
 1. Re-add Kyverno in Audit mode once Minikube has more memory, then switch to Enforce after the reports are clean.
-2. Release a signed image to prod so signature checks can apply there.
-3. Apply the Terraform on a real account and verify Pod Identity, replication and rotation.
-4. Add NetworkPolicies with Calico.
-5. Move to deploy-by-digest, and replace the Docker Hub and GitHub tokens with scoped, expiring ones.
-6. Fix the 17 report-only manifest misconfigurations.
+2. Add a scheduled (weekly) rebuild so a new base-image CVE is caught before it blocks a normal commit.
+3. Upload Trivy results to the GitHub Security tab (SARIF) and add CodeQL; the repository is public, so both are free.
+4. Apply the Terraform on a real account and verify Pod Identity, replication and rotation.
+5. Add NetworkPolicies with Calico.
+6. Move to deploy-by-digest, and replace the Docker Hub and GitHub tokens with scoped, expiring ones.
+7. Fix the 17 report-only manifest misconfigurations.
