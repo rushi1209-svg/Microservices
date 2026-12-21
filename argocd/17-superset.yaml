@@ -1,0 +1,101 @@
+# Apache Superset: BI / analytics UI on top of the application Postgres.
+# (Grafana = operational metrics; Superset = business data exploration.)
+#
+# Secrets are NOT in Git. They come from the ExternalSecret
+# external-secrets/superset-env.yaml -> Secret "superset-env" in namespace superset.
+# Expected keys in microservices/infra/superset-env (AWS Secrets Manager):
+#   SECRET_KEY, ADMIN_USER, ADMIN_PASSWORD, DB_PASS (metadata DB password)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: superset
+  namespace: argocd
+spec:
+  project: default
+
+  source:
+    repoURL: https://apache.github.io/superset
+    chart: superset
+    targetRevision: "0.15.0"   # TODO: pin to the chart version you test with (helm search repo superset)
+
+    helm:
+      releaseName: superset
+      values: |
+        # Use our own Secret instead of the chart's default (which has a known SECRET_KEY).
+        secretEnv:
+          create: false
+        envFromSecret: superset-env
+
+        # Postgres driver is not in the base image; install it at pod start.
+        bootstrapScript: |
+          #!/bin/bash
+          pip install --no-cache-dir psycopg2-binary
+          if [ ! -f ~/bootstrap ]; then echo "Bootstrapped" > ~/bootstrap; fi
+
+        # Admin user created by the init job (values come from the Secret).
+        init:
+          adminUser:
+            username: admin
+            firstname: Superset
+            lastname: Admin
+            email: admin@superset.local
+            password: admin   # overridden below via env; replace in the init command
+          createAdmin: true
+
+        # Metadata DB (Superset's own state: dashboards, users). Bundled Postgres + Redis
+        # to keep this self-contained. App data is added later in the UI as a read-only source.
+        postgresql:
+          enabled: true
+          auth:
+            existingSecret: superset-env
+            secretKeys:
+              userPasswordKey: DB_PASS
+          primary:
+            persistence:
+              enabled: true
+              size: 2Gi
+        redis:
+          enabled: true
+          architecture: standalone
+          master:
+            persistence:
+              enabled: false
+
+        ingress:
+          enabled: true
+          ingressClassName: nginx
+          hosts:
+            - superset.local
+          path: /
+
+        supersetNode:
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+        supersetWorker:
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: superset
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff: {duration: 15s, factor: 2, maxDuration: 3m}

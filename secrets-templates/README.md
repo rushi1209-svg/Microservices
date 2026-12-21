@@ -23,6 +23,7 @@ AWS Secrets Manager ──(IAM / Pod Identity)── ESO ──▶ Kubernetes Se
 | `alertmanager-config` | monitoring | `microservices/infra/alertmanager-config` | `external-secrets/` |
 | `postgres-credentials` | database | `microservices/infra/postgres-credentials` (6 keys) | `external-secrets/` |
 | `argo-rollouts-notification-secret` | argo-rollouts | `microservices/infra/rollouts-notification` | `external-secrets/` |
+| `superset-env` | superset | `microservices/infra/superset-env` (`SECRET_KEY`, `ADMIN_USER`, `ADMIN_PASSWORD`, `DB_PASS`) | `external-secrets/` |
 | `microservices-repo` | argocd | - | Not managed: local gitignored file, applied by hand (below) |
 
 The `ClusterSecretStore` (`external-secrets/cluster-secret-store.yaml`) has no auth
@@ -56,6 +57,7 @@ Secrets (which persist): `scripts/aws-mock-seed.sh`.
 |---|---|
 | `db-credentials` (an env) **and** `postgres-credentials` key `app-<env>-password` | Same value in both. `kubectl -n database exec postgres-0 -- psql -U postgres -c "ALTER ROLE app_<env> PASSWORD '...'"`, then restart the env's pods (dev/stage: `kubectl -n <env> rollout restart deploy`; prod uses Rollouts: patch `spec.restartAt`) |
 | `grafana-ro-password` (in `postgres-credentials`) **and** `grafana-postgres` | Same value. `ALTER ROLE grafana_ro ...`, restart `deploy/monitoring-grafana` |
+| `superset-ro-password` (in `postgres-credentials`) | `ALTER ROLE superset_ro ...`, then update the password in Superset (Settings > Database Connections) |
 | `exporter-password` | `ALTER ROLE exporter ...`, restart `deploy/postgres-exporter` |
 | `postgres-password` | `ALTER ROLE postgres ...`, restart `sts/postgres` |
 | `grafana-admin` | Grafana stores the admin password in its database after first start; also `grafana cli admin reset-admin-password` (untested here) |

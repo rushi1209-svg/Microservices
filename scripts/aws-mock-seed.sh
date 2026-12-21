@@ -10,6 +10,7 @@ set -euo pipefail
 MAP=(
   "monitoring grafana-admin microservices/infra/grafana-admin"
   "monitoring grafana-postgres microservices/infra/grafana-postgres"
+  "superset superset-env microservices/infra/superset-env"
   "monitoring alertmanager-config microservices/infra/alertmanager-config"
   "database postgres-credentials microservices/infra/postgres-credentials"
   "argo-rollouts argo-rollouts-notification-secret microservices/infra/rollouts-notification"

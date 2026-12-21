@@ -1,0 +1,16 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: superset-env
+  namespace: superset
+spec:
+  refreshInterval: 5m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: aws-secrets-manager
+  target:
+    name: superset-env
+    creationPolicy: Owner
+  dataFrom:
+    - extract:
+        key: microservices/infra/superset-env

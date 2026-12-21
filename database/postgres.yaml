@@ -96,6 +96,26 @@ data:
     GRANT SELECT ON ALL TABLES IN SCHEMA public TO app_$ENV;
     SQL
     done
+
+    # Read-only login for Apache Superset (SELECT only, on appdb and each env DB).
+    # Skipped when SUPERSET_RO_PASSWORD is not set yet.
+    if [ -n "$SUPERSET_RO_PASSWORD" ]; then
+      psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<SQL
+    DO \$\$ BEGIN
+      IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'superset_ro') THEN
+        CREATE ROLE superset_ro LOGIN PASSWORD '$SUPERSET_RO_PASSWORD';
+      END IF;
+    END \$\$;
+    SQL
+      for DB in appdb appdb_dev appdb_stage appdb_prod; do
+        psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$DB" <<SQL
+    GRANT CONNECT ON DATABASE $DB TO superset_ro;
+    GRANT USAGE ON SCHEMA public TO superset_ro;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO superset_ro;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO superset_ro;
+    SQL
+      done
+    fi
 ---
 apiVersion: v1
 kind: Service
@@ -154,6 +174,9 @@ spec:
             - name: EXPORTER_PASSWORD
               valueFrom:
                 secretKeyRef: { name: postgres-credentials, key: exporter-password }
+            - name: SUPERSET_RO_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: superset-ro-password, optional: true }
             - name: APP_DEV_PASSWORD
               valueFrom:
                 secretKeyRef: { name: postgres-credentials, key: app-dev-password }
