@@ -1,0 +1,17 @@
+database_name: App DB (appdb, read-only)
+sqlalchemy_uri: postgresql://superset_ro:XXXXXXXXXX@postgres.database.svc.cluster.local:5432/appdb
+cache_timeout: null
+expose_in_sqllab: true
+allow_run_async: false
+allow_ctas: false
+allow_cvas: false
+allow_dml: false
+allow_file_upload: false
+extra:
+  metadata_params: {}
+  engine_params: {}
+  metadata_cache_timeout: {}
+  schemas_allowed_for_file_upload: []
+impersonate_user: false
+uuid: e733ce6b-d23c-4fe6-be7a-a750dc510b29
+version: 1.0.0

@@ -1,0 +1,36 @@
+slice_name: Orders by customer
+description: null
+certified_by: null
+certification_details: null
+viz_type: pie
+params:
+  adhoc_filters: []
+  row_limit: 10000
+  time_range: No filter
+  viz_type: pie
+  datasource: 1__table
+  groupby:
+  - customer
+  metric:
+    expressionType: SQL
+    sqlExpression: COUNT(*)
+    label: Orders
+    hasCustomLabel: true
+  show_labels: true
+  label_type: key_value_percent
+  donut: true
+query_context: '{"datasource": {"id": 1, "type": "table"}, "force": false, "queries":
+  [{"filters": [], "extras": {"having": "", "where": ""}, "applied_time_extras": {},
+  "metrics": [{"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "Orders",
+  "hasCustomLabel": true}], "row_limit": 10000, "series_limit": 0, "order_desc": true,
+  "url_params": {}, "custom_params": {}, "custom_form_data": {}, "columns": ["customer"],
+  "orderby": [[{"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "Orders",
+  "hasCustomLabel": true}, false]]}], "form_data": {"adhoc_filters": [], "row_limit":
+  10000, "time_range": "No filter", "viz_type": "pie", "datasource": "1__table", "groupby":
+  ["customer"], "metric": {"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label":
+  "Orders", "hasCustomLabel": true}, "show_labels": true, "label_type": "key_value_percent",
+  "donut": true}, "result_format": "json", "result_type": "full"}'
+cache_timeout: null
+uuid: 06626f0b-24d2-4cc2-ba8c-9e7351288a3e
+version: 1.0.0
+dataset_uuid: 02d961e6-f936-4f7b-8ac3-84a02cecf043

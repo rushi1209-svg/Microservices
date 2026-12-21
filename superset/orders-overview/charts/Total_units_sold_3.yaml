@@ -1,0 +1,30 @@
+slice_name: Total units sold
+description: null
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  adhoc_filters: []
+  row_limit: 10000
+  time_range: No filter
+  viz_type: big_number_total
+  datasource: 1__table
+  metric:
+    expressionType: SQL
+    sqlExpression: SUM(quantity)
+    label: Units
+    hasCustomLabel: true
+  y_axis_format: SMART_NUMBER
+query_context: '{"datasource": {"id": 1, "type": "table"}, "force": false, "queries":
+  [{"filters": [], "extras": {"having": "", "where": ""}, "applied_time_extras": {},
+  "metrics": [{"expressionType": "SQL", "sqlExpression": "SUM(quantity)", "label":
+  "Units", "hasCustomLabel": true}], "row_limit": 10000, "series_limit": 0, "order_desc":
+  true, "url_params": {}, "custom_params": {}, "custom_form_data": {}, "columns":
+  []}], "form_data": {"adhoc_filters": [], "row_limit": 10000, "time_range": "No filter",
+  "viz_type": "big_number_total", "datasource": "1__table", "metric": {"expressionType":
+  "SQL", "sqlExpression": "SUM(quantity)", "label": "Units", "hasCustomLabel": true},
+  "y_axis_format": "SMART_NUMBER"}, "result_format": "json", "result_type": "full"}'
+cache_timeout: null
+uuid: 3f7a0cd9-309a-44b0-b14e-2d63b3797e32
+version: 1.0.0
+dataset_uuid: 02d961e6-f936-4f7b-8ac3-84a02cecf043

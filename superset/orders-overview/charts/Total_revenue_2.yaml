@@ -1,0 +1,30 @@
+slice_name: Total revenue
+description: null
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  adhoc_filters: []
+  row_limit: 10000
+  time_range: No filter
+  viz_type: big_number_total
+  datasource: 1__table
+  metric:
+    expressionType: SQL
+    sqlExpression: SUM(revenue)
+    label: Revenue
+    hasCustomLabel: true
+  y_axis_format: ',.2f'
+query_context: '{"datasource": {"id": 1, "type": "table"}, "force": false, "queries":
+  [{"filters": [], "extras": {"having": "", "where": ""}, "applied_time_extras": {},
+  "metrics": [{"expressionType": "SQL", "sqlExpression": "SUM(revenue)", "label":
+  "Revenue", "hasCustomLabel": true}], "row_limit": 10000, "series_limit": 0, "order_desc":
+  true, "url_params": {}, "custom_params": {}, "custom_form_data": {}, "columns":
+  []}], "form_data": {"adhoc_filters": [], "row_limit": 10000, "time_range": "No filter",
+  "viz_type": "big_number_total", "datasource": "1__table", "metric": {"expressionType":
+  "SQL", "sqlExpression": "SUM(revenue)", "label": "Revenue", "hasCustomLabel": true},
+  "y_axis_format": ",.2f"}, "result_format": "json", "result_type": "full"}'
+cache_timeout: null
+uuid: 05064fef-d0f8-400f-8178-934f581d96af
+version: 1.0.0
+dataset_uuid: 02d961e6-f936-4f7b-8ac3-84a02cecf043
