@@ -29,7 +29,12 @@ spec:
         # Postgres driver is not in the base image; install it at pod start.
         bootstrapScript: |
           #!/bin/bash
-          pip install --no-cache-dir psycopg2-binary
+          # Superset 5.x runs from /app/.venv; install the driver into that venv.
+          if command -v uv >/dev/null 2>&1; then
+            uv pip install --python /app/.venv/bin/python psycopg2-binary
+          else
+            /app/.venv/bin/python -m pip install --no-cache-dir psycopg2-binary
+          fi
           if [ ! -f ~/bootstrap ]; then echo "Bootstrapped" > ~/bootstrap; fi
 
         # Admin user created by the init job (values come from the Secret).
@@ -44,18 +49,27 @@ spec:
 
         # Metadata DB (Superset's own state: dashboards, users). Bundled Postgres + Redis
         # to keep this self-contained. App data is added later in the UI as a read-only source.
+        # Bitnami moved its free images to the "bitnamilegacy" repo on Docker Hub.
+        global:
+          security:
+            allowInsecureImages: true
         postgresql:
           enabled: true
+          image:
+            repository: bitnamilegacy/postgresql
           auth:
             existingSecret: superset-env
             secretKeys:
               userPasswordKey: DB_PASS
+              adminPasswordKey: DB_PASS
           primary:
             persistence:
               enabled: true
               size: 2Gi
         redis:
           enabled: true
+          image:
+            repository: bitnamilegacy/redis
           architecture: standalone
           master:
             persistence:
