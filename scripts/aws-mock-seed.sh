@@ -11,6 +11,7 @@ MAP=(
   "monitoring grafana-admin microservices/infra/grafana-admin"
   "monitoring grafana-postgres microservices/infra/grafana-postgres"
   "superset superset-env microservices/infra/superset-env"
+  "order-simulator order-simulator microservices/infra/order-simulator"
   "monitoring alertmanager-config microservices/infra/alertmanager-config"
   "database postgres-credentials microservices/infra/postgres-credentials"
   "argo-rollouts argo-rollouts-notification-secret microservices/infra/rollouts-notification"

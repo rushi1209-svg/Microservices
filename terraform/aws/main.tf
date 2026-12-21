@@ -80,7 +80,7 @@ locals {
   # One db-credentials secret per environment; the rest are cluster-level.
   secret_names = concat(
     [for e in var.environments : "${local.secret_prefix}/${e}/db-credentials"],
-    [for n in ["grafana-admin", "grafana-postgres", "alertmanager-config", "postgres-credentials", "rollouts-notification", "superset-env"] :
+    [for n in ["grafana-admin", "grafana-postgres", "alertmanager-config", "postgres-credentials", "rollouts-notification", "superset-env", "order-simulator"] :
     "${local.secret_prefix}/infra/${n}"]
   )
   service_bindings = {

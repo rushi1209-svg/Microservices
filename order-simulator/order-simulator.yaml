@@ -1,0 +1,73 @@
+# Dev-only demo: inserts one random order into appdb_dev every minute so the
+# Superset "Orders live (dev)" dashboard has data that visibly grows.
+# Uses the write-only Postgres role sim_dev (INSERT on orders, nothing else).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: order-simulator
+  namespace: order-simulator
+spec:
+  refreshInterval: 5m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: aws-secrets-manager
+  target:
+    name: order-simulator
+    creationPolicy: Owner
+  dataFrom:
+    - extract:
+        key: microservices/infra/order-simulator
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: order-simulator
+  namespace: order-simulator
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 50
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+          containers:
+            - name: insert-order
+              image: postgres:17-alpine
+              command:
+                - psql
+                - "-v"
+                - "ON_ERROR_STOP=1"
+                - "-h"
+                - postgres.database.svc.cluster.local
+                - "-U"
+                - sim_dev
+                - "-d"
+                - appdb_dev
+                - "-c"
+                - >-
+                  INSERT INTO orders (user_id, product, quantity, amount)
+                  VALUES (1 + floor(random() * 2)::int,
+                          (ARRAY['Laptop','Mouse','Keyboard','Monitor'])[1 + floor(random() * 4)::int],
+                          1 + floor(random() * 3)::int,
+                          round((10 + random() * 90)::numeric, 2));
+              env:
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: order-simulator, key: password }
+              resources:
+                requests: { cpu: 10m, memory: 16Mi }
+                limits:   { cpu: 100m, memory: 64Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]

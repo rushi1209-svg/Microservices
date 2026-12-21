@@ -97,6 +97,24 @@ data:
     SQL
     done
 
+    # Write-only login for the dev order simulator (order-simulator/): may INSERT into
+    # orders in appdb_dev and nothing else. Skipped when SIM_DEV_PASSWORD is not set yet.
+    if [ -n "$SIM_DEV_PASSWORD" ]; then
+      psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<SQL
+    DO \$\$ BEGIN
+      IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'sim_dev') THEN
+        CREATE ROLE sim_dev LOGIN PASSWORD '$SIM_DEV_PASSWORD';
+      END IF;
+    END \$\$;
+    SQL
+      psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname appdb_dev <<SQL
+    GRANT CONNECT ON DATABASE appdb_dev TO sim_dev;
+    GRANT USAGE ON SCHEMA public TO sim_dev;
+    GRANT INSERT ON orders TO sim_dev;
+    GRANT USAGE ON SEQUENCE orders_id_seq TO sim_dev;
+    SQL
+    fi
+
     # Read-only login for Apache Superset (SELECT only, on appdb and each env DB).
     # Skipped when SUPERSET_RO_PASSWORD is not set yet.
     if [ -n "$SUPERSET_RO_PASSWORD" ]; then
@@ -174,6 +192,9 @@ spec:
             - name: EXPORTER_PASSWORD
               valueFrom:
                 secretKeyRef: { name: postgres-credentials, key: exporter-password }
+            - name: SIM_DEV_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: sim-dev-password, optional: true }
             - name: SUPERSET_RO_PASSWORD
               valueFrom:
                 secretKeyRef: { name: postgres-credentials, key: superset-ro-password, optional: true }

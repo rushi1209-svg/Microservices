@@ -1,0 +1,26 @@
+# Dev-only demo workload: a CronJob that inserts a random order into appdb_dev every
+# minute (see order-simulator/order-simulator.yaml). Delete this Application to stop it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: order-simulator
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/rushi1209-svg/Microservices.git
+    targetRevision: main
+    path: order-simulator
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: order-simulator
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 10
+      backoff: {duration: 15s, factor: 2, maxDuration: 3m}
