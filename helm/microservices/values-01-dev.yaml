@@ -3,7 +3,7 @@ userService:
 
   image:
     repository: rushi1209/user_service
-    tag: "0e91bca5d7a464df59d96b761f1228b912cc3285"
+    tag: "2c5e95aeecc3ecd2500e306e134dff0696c76bf8"
     pullPolicy: IfNotPresent
 
 orderService:
@@ -11,7 +11,7 @@ orderService:
 
   image:
     repository: rushi1209/order-service
-    tag: "0e91bca5d7a464df59d96b761f1228b912cc3285"
+    tag: "2c5e95aeecc3ecd2500e306e134dff0696c76bf8"
     pullPolicy: IfNotPresent
 
 database:
