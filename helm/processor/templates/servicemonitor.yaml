@@ -1,0 +1,19 @@
+{{- if .Values.metrics.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "processor.name" . }}
+  labels:
+    {{- include "processor.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app: {{ include "processor.name" . }}
+  endpoints:
+    - port: http
+      path: {{ .Values.metrics.path }}
+      interval: {{ .Values.metrics.interval }}
+  # Copies the Service's `app` label onto every series, so dashboards and the
+  # canary queries can filter by app="<processor>".
+  targetLabels: [app]
+{{- end }}

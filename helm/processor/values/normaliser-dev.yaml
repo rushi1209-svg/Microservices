@@ -1,0 +1,14 @@
+# normaliser (dev). Reads raw.events.v1 and writes normalised.events.v1.
+image:
+  repository: rushi1209/normaliser
+  tag: "REPLACE_WITH_COMMIT_SHA"   # the pipeline writes the image SHA here
+
+kafka:
+  bootstrapServers: kafka.kafka.svc.cluster.local:9092   # TODO: confirm the dev Kafka address
+  credentials:
+    remoteKey: microservices/dev/kafka/normaliser
+
+config:
+  INPUT_TOPIC: raw.events.v1
+  OUTPUT_TOPIC: normalised.events.v1
+  DLQ_TOPIC: raw.events.dlq.v1

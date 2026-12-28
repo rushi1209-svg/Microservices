@@ -1,0 +1,60 @@
+# Shared defaults. Each processor overrides these in values/<name>-<env>.yaml.
+# The release name IS the processor name (set helm.releaseName in the Argo CD app):
+# it names the Deployment, ServiceAccount, Service and the Kafka consumer group.
+
+replicaCount: 1
+
+image:
+  repository: ""        # required, e.g. rushi1209/normaliser
+  tag: ""               # required; set by the pipeline to the commit SHA
+  pullPolicy: IfNotPresent
+
+# One port serves both health and Prometheus metrics. Contract for every processor:
+#   GET /healthz  -> 200 when running
+#   GET /metrics  -> Prometheus text format
+containerPort: 8080
+probes:
+  path: /healthz
+
+metrics:
+  enabled: true
+  path: /metrics
+  interval: 30s
+
+# Metric names the dashboards and the canary AnalysisTemplates already use:
+#   consumer_messages_processed_total{result="ok|error"}, consumer_dlq_messages_total,
+#   event_to_map_seconds (histogram). Consumer lag comes from kafka-exporter:
+#   kafka_consumergroup_lag{consumergroup="<release name>"}.
+
+kafka:
+  bootstrapServers: ""  # required
+  # Credentials come from AWS Secrets Manager via External Secrets, never from Git.
+  # remoteKey is a JSON secret holding the two properties below.
+  credentials:
+    remoteKey: ""       # required, e.g. microservices/dev/kafka/normaliser
+    usernameProperty: username
+    passwordProperty: password
+
+# PostgreSQL (only for processors that write to the database). The password Secret
+# is the one the microservices chart's ExternalSecret already creates in this
+# namespace; this chart only references it.
+database:
+  enabled: false
+  host: postgres.database.svc.cluster.local
+  port: 5432
+  name: ""
+  user: ""
+  secretName: db-credentials
+  secretKey: password
+
+secrets:
+  store: aws-secrets-manager
+  refreshInterval: 5m
+
+# Non-secret settings (topic names, batch sizes, bucket names). Never secrets.
+config: {}
+
+# Required by the Kyverno policy; override per processor.
+resources:
+  requests: {cpu: 50m, memory: 96Mi}
+  limits: {cpu: 300m, memory: 256Mi}

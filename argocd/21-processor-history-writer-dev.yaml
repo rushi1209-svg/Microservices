@@ -1,0 +1,26 @@
+# Stream processor "history-writer" in dev, from the shared chart helm/processor.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: history-writer-dev
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/rushi1209-svg/Microservices.git
+    targetRevision: main
+    path: helm/processor
+    helm:
+      releaseName: history-writer        # resource names, Kafka consumer group and the app label
+      valueFiles:
+        - values/history-writer-dev.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: dev
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true   # ServiceMonitor CRD comes from monitoring-stack (04)

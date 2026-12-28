@@ -1,0 +1,20 @@
+# history-writer (dev). Reads ngsi-ld.entities.v1 and writes the history to PostgreSQL.
+image:
+  repository: rushi1209/history-writer
+  tag: "REPLACE_WITH_COMMIT_SHA"   # the pipeline writes the image SHA here
+
+kafka:
+  bootstrapServers: kafka.kafka.svc.cluster.local:9092   # TODO: confirm the dev Kafka address
+  credentials:
+    remoteKey: microservices/dev/kafka/history-writer
+
+config:
+  INPUT_TOPIC: ngsi-ld.entities.v1
+  DLQ_TOPIC: ngsi-ld.entities.dlq.v1
+
+# Uses the dev database and the db-credentials Secret the microservices chart already
+# creates in this namespace. TODO: give history-writer its own DB role (least privilege).
+database:
+  enabled: true
+  name: appdb_dev
+  user: app_dev

@@ -1,0 +1,15 @@
+{{- if .Values.metrics.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "processor.name" . }}
+  labels:
+    {{- include "processor.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: {{ include "processor.name" . }}
+  ports:
+    - name: http
+      port: {{ .Values.containerPort }}
+      targetPort: http
+{{- end }}

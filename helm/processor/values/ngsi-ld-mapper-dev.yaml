@@ -1,0 +1,14 @@
+# ngsi-ld-mapper (dev). Reads normalised.events.v1 and writes NGSI-LD entities to ngsi-ld.entities.v1.
+image:
+  repository: rushi1209/ngsi-ld-mapper
+  tag: "REPLACE_WITH_COMMIT_SHA"   # the pipeline writes the image SHA here
+
+kafka:
+  bootstrapServers: kafka.kafka.svc.cluster.local:9092   # TODO: confirm the dev Kafka address
+  credentials:
+    remoteKey: microservices/dev/kafka/ngsi-ld-mapper
+
+config:
+  INPUT_TOPIC: normalised.events.v1
+  OUTPUT_TOPIC: ngsi-ld.entities.v1
+  DLQ_TOPIC: normalised.events.dlq.v1

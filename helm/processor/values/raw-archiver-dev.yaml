@@ -1,0 +1,14 @@
+# raw-archiver (dev). Reads raw.events.v1 and archives each message unchanged to object storage.
+image:
+  repository: rushi1209/raw-archiver
+  tag: "REPLACE_WITH_COMMIT_SHA"   # the pipeline writes the image SHA here
+
+kafka:
+  bootstrapServers: kafka.kafka.svc.cluster.local:9092   # TODO: confirm the dev Kafka address
+  credentials:
+    remoteKey: microservices/dev/kafka/raw-archiver
+
+config:
+  INPUT_TOPIC: raw.events.v1
+  ARCHIVE_BUCKET: smartcity-dev-raw-archive   # TODO: bucket + Pod Identity role come from Terraform
+  ARCHIVE_PREFIX: raw/
