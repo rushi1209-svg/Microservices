@@ -1,0 +1,280 @@
+# DRAFT production release pipeline (order-service + user-service).
+#
+# Before first use:
+#   1. Replace every <SHA> with the full commit SHA of the action's release
+#      (the version to use is in the comment), as docker-build-push.yaml does.
+#   2. Create scripts/set-image-tag.py and scripts/prod-slo-check.sh.
+#   3. Create the "production" environment (required reviewers) in repo settings.
+#   4. Register a self-hosted runner labelled "minikube" (stage-smoke, verify-prod).
+#   5. Confirm Argo CD app / namespace / rollout names and health URLs.
+#
+# It does not touch docker-build-push.yaml, which keeps handling DEV and STAGE.
+name: Production Release (order-service + user-service)
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version, e.g. v1.4.0"
+        required: true
+      rollback_to_sha:
+        description: "Optional: promote this earlier image SHA instead of the one in STAGE"
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: prod-release
+  cancel-in-progress: false
+
+env:
+  CERT_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/docker-build-push.yaml@refs/heads/main
+  OIDC_ISSUER:   https://token.actions.githubusercontent.com
+
+# Per-service facts used by the matrices below:
+#   order-service: dir Order-service, image <user>/order-service, helm key orderService
+#   user-service:  dir User-service,  image <user>/user_service,  helm key userService
+
+jobs:
+  # ───────────── 1. PREFLIGHT ─────────────
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read }
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      sha:     ${{ steps.v.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - name: Validate version and resolve the SHA live in STAGE
+        id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          ROLLBACK_SHA:  ${{ inputs.rollback_to_sha }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-${GITHUB_REF_NAME}}"
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad version: $version"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "Not on main"; exit 1; }
+
+          # order-service and user-service must run the same SHA in STAGE
+          stage_sha=$(python - <<'PY'
+          import yaml
+          v = yaml.safe_load(open("helm/microservices/values-02-stage.yaml"))
+          order = v["orderService"]["image"]["tag"]
+          user  = v["userService"]["image"]["tag"]
+          assert order == user, f"STAGE differs: order-service={order} user-service={user}"
+          print(order)
+          PY
+          )
+          echo "version=$version"                  >> "$GITHUB_OUTPUT"
+          echo "sha=${ROLLBACK_SHA:-$stage_sha}"   >> "$GITHUB_OUTPUT"
+
+  # ───────────── 2. QUALITY GATES ─────────────
+  tests:
+    name: tests (${{ matrix.name }})
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: order-service, dir: Order-service }
+          - { name: user-service,  dir: User-service }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ matrix.dir }}/package-lock.json
+      - run: npm ci && npm test
+        working-directory: ${{ matrix.dir }}
+
+  sast-codeql:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: { contents: read, security-events: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: github/codeql-action/init@<SHA> # v3
+        with: { languages: javascript-typescript, queries: security-extended }
+      - uses: github/codeql-action/analyze@<SHA> # v3
+
+  secrets-and-deps:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@<SHA> # v2
+      - uses: google/osv-scanner-action/osv-scanner-action@<SHA> # v2
+
+  iac-and-manifests:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read, security-events: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@<SHA> # v4
+      - run: |
+          helm lint helm/microservices -f helm/microservices/values-03-prod.yaml
+          helm template prod helm/microservices -f helm/microservices/values-03-prod.yaml > /tmp/prod.yaml
+      - uses: aquasecurity/trivy-action@<SHA> # v0
+        with: { scan-type: config, severity: "HIGH,CRITICAL", exit-code: "1" }
+      - uses: bridgecrewio/checkov-action@<SHA> # v12
+        with: { directory: terraform/aws }
+      - uses: hadolint/hadolint-action@<SHA> # v3
+        with: { dockerfile: Order-service/Dockerfile }
+      - uses: hadolint/hadolint-action@<SHA> # v3
+        with: { dockerfile: User-service/Dockerfile }
+
+  # ───────────── 3. VERIFY ARTIFACTS (by digest) ─────────────
+  verify-artifact:
+    name: verify (${{ matrix.name }})
+    needs: [preflight, tests, sast-codeql, secrets-and-deps, iac-and-manifests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read, security-events: write }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: order-service, image: order-service }
+          - { name: user-service,  image: user_service }
+    steps:
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - name: Resolve digest
+        id: d
+        env:
+          IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/${{ matrix.image }}
+          SHA:   ${{ needs.preflight.outputs.sha }}
+        run: |
+          digest=$(docker buildx imagetools inspect "$IMAGE:$SHA" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          echo "ref=$IMAGE@$digest" >> "$GITHUB_OUTPUT"
+      - name: Verify signature and SBOM attestation
+        env: { REF: "${{ steps.d.outputs.ref }}" }
+        run: |
+          cosign verify "$REF" \
+            --certificate-identity "$CERT_IDENTITY" --certificate-oidc-issuer "$OIDC_ISSUER"
+          cosign verify-attestation --type cyclonedx "$REF" \
+            --certificate-identity "$CERT_IDENTITY" --certificate-oidc-issuer "$OIDC_ISSUER" >/dev/null
+      - uses: aquasecurity/trivy-action@<SHA> # v0
+        with:
+          image-ref: ${{ steps.d.outputs.ref }}
+          severity: "HIGH,CRITICAL"
+          ignore-unfixed: true
+          exit-code: "1"
+          format: sarif
+          output: trivy-${{ matrix.name }}.sarif
+      - uses: github/codeql-action/upload-sarif@<SHA> # v3
+        if: always()
+        with:
+          sarif_file: trivy-${{ matrix.name }}.sarif
+          category: trivy-${{ matrix.name }}
+
+  # ───────────── 4. STAGE SMOKE ─────────────
+  stage-smoke:
+    needs: [preflight, verify-artifact]
+    runs-on: [self-hosted, minikube]
+    timeout-minutes: 10
+    permissions: { contents: read }
+    steps:
+      - name: Argo CD stage app is Synced and Healthy
+        run: |
+          argocd app get microservices-stage -o json | jq -e \
+            '.status.sync.status=="Synced" and .status.health.status=="Healthy"'
+      - name: order-service health
+        run: curl -fsS http://stage.local/orders/health
+      - name: user-service health
+        run: curl -fsS http://stage.local/users/health
+
+  # ───────────── 5. APPROVAL ─────────────
+  approve:
+    needs: [preflight, stage-smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    environment: production   # required reviewers + wait timer
+    steps:
+      - run: echo "Approved ${{ needs.preflight.outputs.version }} (${{ needs.preflight.outputs.sha }})"
+
+  # ───────────── 6. PROMOTE TO PROD ─────────────
+  promote-prod:
+    needs: [preflight, approve]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write, pull-requests: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: main, fetch-depth: 0 }
+      - name: Set PROD tags for orderService and userService
+        env: { IMAGE_TAG: "${{ needs.preflight.outputs.sha }}" }
+        run: python scripts/set-image-tag.py helm/microservices/values-03-prod.yaml orderService userService
+      - name: Open promotion PR with auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION:  ${{ needs.preflight.outputs.version }}
+          SHA:      ${{ needs.preflight.outputs.sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="release/${VERSION}"
+          git switch -c "$branch"
+          git commit -am "Release ${VERSION}: promote order-service and user-service ${SHA} to PROD"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "Release ${VERSION}" \
+            --body "Promotes order-service and user-service at ${SHA} (signature, SBOM, Trivy and STAGE smoke passed)."
+          gh pr merge "$branch" --squash --auto
+
+  # ───────────── 7. POST-DEPLOY VERIFICATION ─────────────
+  verify-prod:
+    name: verify prod (${{ matrix.name }})
+    needs: [preflight, promote-prod]
+    runs-on: [self-hosted, minikube]
+    timeout-minutes: 30
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: order-service, rollout: order-service }
+          - { name: user-service,  rollout: user-service }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Wait for canary to finish
+        run: kubectl argo rollouts status ${{ matrix.rollout }} -n prod --timeout 20m
+      - name: SLO check (error rate, p95)
+        run: ./scripts/prod-slo-check.sh ${{ matrix.name }}
+      - name: Abort rollout on failure
+        if: failure()
+        run: kubectl argo rollouts abort ${{ matrix.rollout }} -n prod
+
+  # ───────────── 8. RELEASE AND NOTIFY ─────────────
+  release:
+    needs: [preflight, verify-prod]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write }
+    steps:
+      - uses: softprops/action-gh-release@<SHA> # v2
+        with:
+          tag_name: ${{ needs.preflight.outputs.version }}
+          generate_release_notes: true
+
+  notify:
+    if: always() && needs.preflight.result != 'skipped'
+    needs: [preflight, verify-prod, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Notify Slack/email: ${{ needs.verify-prod.result }} for ${{ needs.preflight.outputs.version }}"
