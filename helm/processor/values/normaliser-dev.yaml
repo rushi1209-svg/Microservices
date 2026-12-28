@@ -1,7 +1,7 @@
 # normaliser (dev). Reads raw.events.v1 and writes normalised.events.v1.
 image:
   repository: rushi1209/normaliser
-  tag: "REPLACE_WITH_COMMIT_SHA"   # the pipeline writes the image SHA here
+  tag: "d42c8f4b21c72aa0a4e151ce4d11997eaffbc544"
 
 kafka:
   bootstrapServers: kafka.kafka.svc.cluster.local:9092   # TODO: confirm the dev Kafka address
