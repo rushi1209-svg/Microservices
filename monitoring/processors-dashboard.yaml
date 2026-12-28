@@ -1,0 +1,104 @@
+# Grafana dashboard: consumer lag and errors per stream processor.
+# Metrics (see helm/processor/values.yaml):
+#   kafka_consumergroup_lag{consumergroup}      from kafka-exporter (group = processor name)
+#   consumer_messages_processed_total{app,result}, consumer_dlq_messages_total{app},
+#   event_to_map_seconds_bucket{app}            from the processors themselves
+# Lag panels stay empty until kafka-exporter runs; error panels until a processor exposes /metrics.
+apiVersion: v1
+data:
+  stream-processors.json: |
+    {
+      "uid": "stream-processors",
+      "title": "Stream Processors - Lag and Errors",
+      "tags": ["kafka", "processors"],
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "30s",
+      "time": { "from": "now-6h", "to": "now" },
+      "templating": { "list": [ {
+        "name": "processor", "label": "Processor", "type": "custom",
+        "query": "normaliser,raw-archiver,ngsi-ld-mapper,history-writer",
+        "multi": true, "includeAll": true,
+        "current": { "text": "All", "value": "$__all" },
+        "options": []
+      } ] },
+      "panels": [
+        {
+          "id": 1, "type": "stat", "title": "Consumer lag now (messages behind)",
+          "gridPos": { "h": 5, "w": 8, "x": 0, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [ { "refId": "A", "legendFormat": "{{consumergroup}}",
+            "expr": "sum by (consumergroup) (kafka_consumergroup_lag{consumergroup=~\"$processor\"})" } ],
+          "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [
+            { "color": "green", "value": null }, { "color": "orange", "value": 500 }, { "color": "red", "value": 1000 } ] } }, "overrides": [] }
+        },
+        {
+          "id": 2, "type": "stat", "title": "Error ratio (last 5m)",
+          "gridPos": { "h": 5, "w": 8, "x": 8, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [ { "refId": "A", "legendFormat": "{{app}}",
+            "expr": "sum by (app) (rate(consumer_messages_processed_total{app=~\"$processor\",result=\"error\"}[5m])) / clamp_min(sum by (app) (rate(consumer_messages_processed_total{app=~\"$processor\"}[5m])), 0.0001)" } ],
+          "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 2, "thresholds": { "mode": "absolute", "steps": [
+            { "color": "green", "value": null }, { "color": "orange", "value": 0.005 }, { "color": "red", "value": 0.01 } ] } }, "overrides": [] }
+        },
+        {
+          "id": 3, "type": "stat", "title": "Pods up",
+          "gridPos": { "h": 5, "w": 8, "x": 16, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [ { "refId": "A", "legendFormat": "{{app}}",
+            "expr": "sum by (app) (up{app=~\"$processor\"})" } ],
+          "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [
+            { "color": "red", "value": null }, { "color": "green", "value": 1 } ] } }, "overrides": [] }
+        },
+        {
+          "id": 4, "type": "timeseries", "title": "Consumer lag over time",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [ { "refId": "A", "legendFormat": "{{consumergroup}}",
+            "expr": "sum by (consumergroup) (kafka_consumergroup_lag{consumergroup=~\"$processor\"})" } ],
+          "fieldConfig": { "defaults": { "unit": "short", "custom": { "fillOpacity": 10 } }, "overrides": [] }
+        },
+        {
+          "id": 5, "type": "timeseries", "title": "Throughput (messages/s)",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [ { "refId": "A", "legendFormat": "{{app}}",
+            "expr": "sum by (app) (rate(consumer_messages_processed_total{app=~\"$processor\"}[5m]))" } ],
+          "fieldConfig": { "defaults": { "unit": "ops", "custom": { "fillOpacity": 10 } }, "overrides": [] }
+        },
+        {
+          "id": 6, "type": "timeseries", "title": "Processing errors (messages/s)",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [ { "refId": "A", "legendFormat": "{{app}}",
+            "expr": "sum by (app) (rate(consumer_messages_processed_total{app=~\"$processor\",result=\"error\"}[5m]))" } ],
+          "fieldConfig": { "defaults": { "unit": "ops", "color": { "mode": "fixed", "fixedColor": "red" }, "custom": { "fillOpacity": 10 } }, "overrides": [] }
+        },
+        {
+          "id": 7, "type": "timeseries", "title": "Dead-letter queue (messages/s)",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [ { "refId": "A", "legendFormat": "{{app}}",
+            "expr": "sum by (app) (rate(consumer_dlq_messages_total{app=~\"$processor\"}[5m]))" } ],
+          "fieldConfig": { "defaults": { "unit": "ops", "custom": { "fillOpacity": 10 } }, "overrides": [] }
+        },
+        {
+          "id": 8, "type": "timeseries", "title": "Event-to-map latency p95 (ngsi-ld-mapper)",
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": 21 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [ { "refId": "A", "legendFormat": "{{app}}",
+            "expr": "histogram_quantile(0.95, sum by (le, app) (rate(event_to_map_seconds_bucket{app=~\"$processor\"}[5m])))" } ],
+          "fieldConfig": { "defaults": { "unit": "s", "custom": { "fillOpacity": 10 } }, "overrides": [] }
+        }
+      ]
+    }
+kind: ConfigMap
+metadata:
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/part-of: observability
+  annotations:
+    grafana_folder: "Stream processing"
+  name: stream-processors-grafana-dashboard
+  namespace: monitoring
