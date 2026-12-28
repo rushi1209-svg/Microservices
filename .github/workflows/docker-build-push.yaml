@@ -228,95 +228,44 @@ jobs:
             cosign attest --yes --type cyclonedx --predicate "${sbom}" "${ref}"
           done
 
-      
-      - name: Update DEV Helm Image Tags
+      - name: Update DEV image tags and push
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-
-          path = Path("helm/microservices/values-01-dev.yaml")
-          lines = path.read_text().splitlines(keepends=True)
-
-          current_service = None
-          inside_image = False
-          updated = 0
-          output = []
-
-          for line in lines:
-              stripped = line.strip()
-              indent = len(line) - len(line.lstrip())
-
-              if indent == 0 and stripped.endswith(":"):
-                  current_service = stripped[:-1]
-                  inside_image = False
-
-              elif current_service and indent == 2:
-                  inside_image = stripped == "image:"
-
-              if (
-                  current_service in ("userService", "orderService")
-                  and inside_image
-                  and indent == 4
-                  and stripped.startswith("tag:")
-              ):
-                  line = f'    tag: "{os.environ["IMAGE_TAG"]}"\n'
-                  updated += 1
-
-              output.append(line)
-
-          if updated != 2:
-              raise SystemExit(
-                  f"Expected to update 2 image tags, updated {updated}"
-              )
-
-          path.write_text("".join(output))
-          print(f"Updated both DEV image tags to {os.environ['IMAGE_TAG']}")
-          PY
-
-          echo "Updated DEV values:"
-          cat helm/microservices/values-01-dev.yaml
-
-      - name: Commit and Push DEV Helm Changes
-        run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add helm/microservices/values-01-dev.yaml
+          # Keep a copy: the loop below resets the checkout to origin/main.
+          cp .github/scripts/set-image-tag.py "$RUNNER_TEMP/set-image-tag.py"
+          values="helm/microservices/values-01-dev.yaml"
 
-          if git diff --cached --quiet; then
-            echo "No DEV Helm changes detected"
-          else
-            git commit -m "Update DEV image tags to ${GITHUB_SHA}"
+          # Never rebase our commit: another run may have changed the same tag lines
+          # (two merges close together), which would conflict. Each attempt starts
+          # from the latest main and re-applies the tag edit, so it cannot conflict.
+          for attempt in 1 2 3 4 5; do
+            echo "Attempt ${attempt}/5"
+            git fetch origin main
+            git reset --hard origin/main
+            python3 "$RUNNER_TEMP/set-image-tag.py" "$values" "$IMAGE_TAG"
 
-            # GitHub main may have received another commit after checkout.
-            # Fetch/rebase and retry the push to avoid a non-fast-forward rejection.
-            for attempt in 1 2 3 4 5; do
-              echo "Push attempt ${attempt}/5"
+            if git diff --quiet -- "$values"; then
+              echo "$values already uses this image tag."
+              exit 0
+            fi
 
-              git fetch origin main
+            git add "$values"
+            git commit -m "Update DEV image tags to ${IMAGE_TAG}"
+            if git push origin HEAD:main; then
+              echo "Pushed."
+              exit 0
+            fi
+            echo "Push rejected because main changed. Retrying..."
+            sleep $((attempt * 2))
+          done
 
-              if ! git rebase origin/main; then
-                echo "ERROR: Rebase conflict while integrating the latest origin/main."
-                echo "The workflow will stop rather than overwrite either change."
-                git rebase --abort || true
-                exit 1
-              fi
-
-              if git push origin HEAD:main; then
-                echo "DEV Helm image-tag update pushed successfully."
-                exit 0
-              fi
-
-              echo "Push was rejected because main changed again. Retrying..."
-              sleep 2
-            done
-
-            echo "ERROR: Could not push after 5 attempts."
-            exit 1
-          fi
+          echo "ERROR: could not push after 5 attempts."
+          exit 1
   
   promote-stage:
     name: Automatically Promote to STAGE
@@ -332,100 +281,42 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Update STAGE Image Tags
+      - name: Update STAGE image tags and push
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-
-          path = Path("helm/microservices/values-02-stage.yaml")
-          lines = path.read_text().splitlines(keepends=True)
-
-          current_service = None
-          inside_image = False
-          updated = {
-              "userService": 0,
-              "orderService": 0
-          }
-          output = []
-
-          for line in lines:
-              stripped = line.strip()
-              indent = len(line) - len(line.lstrip())
-
-              if indent == 0 and stripped.endswith(":"):
-                  current_service = stripped[:-1]
-                  inside_image = False
-
-              elif current_service and indent == 2:
-                  inside_image = stripped == "image:"
-
-              if (
-                  current_service in updated
-                  and inside_image
-                  and indent == 4
-                  and stripped.startswith("tag:")
-              ):
-                  line = f'    tag: "{os.environ["IMAGE_TAG"]}"\n'
-                  updated[current_service] += 1
-
-              output.append(line)
-
-          if updated != {"userService": 1, "orderService": 1}:
-              raise SystemExit(
-                  f"Expected exactly one image tag per service. Found: {updated}"
-              )
-
-          path.write_text("".join(output))
-
-          print(
-              f"STAGE updated successfully: "
-              f"userService={updated['userService']}, "
-              f"orderService={updated['orderService']}"
-          )
-          PY
-
-          echo "Updated STAGE values:"
-          cat helm/microservices/values-02-stage.yaml
-
-      - name: Commit and Push STAGE Promotion
-        run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add helm/microservices/values-02-stage.yaml
+          # Keep a copy: the loop below resets the checkout to origin/main.
+          cp .github/scripts/set-image-tag.py "$RUNNER_TEMP/set-image-tag.py"
+          values="helm/microservices/values-02-stage.yaml"
 
-          if git diff --cached --quiet; then
-            echo "STAGE already uses this image tag."
-          else
-            git commit -m "Automatically promote image ${GITHUB_SHA} to STAGE"
+          # Never rebase our commit: another run may have changed the same tag lines
+          # (two merges close together), which would conflict. Each attempt starts
+          # from the latest main and re-applies the tag edit, so it cannot conflict.
+          for attempt in 1 2 3 4 5; do
+            echo "Attempt ${attempt}/5"
+            git fetch origin main
+            git reset --hard origin/main
+            python3 "$RUNNER_TEMP/set-image-tag.py" "$values" "$IMAGE_TAG"
 
-            # GitHub main may have changed after this job checked it out.
-            # Fetch/rebase and retry rather than force-pushing over remote work.
-            for attempt in 1 2 3 4 5; do
-              echo "STAGE push attempt ${attempt}/5"
+            if git diff --quiet -- "$values"; then
+              echo "$values already uses this image tag."
+              exit 0
+            fi
 
-              git fetch origin main
+            git add "$values"
+            git commit -m "Automatically promote image ${IMAGE_TAG} to STAGE"
+            if git push origin HEAD:main; then
+              echo "Pushed."
+              exit 0
+            fi
+            echo "Push rejected because main changed. Retrying..."
+            sleep $((attempt * 2))
+          done
 
-              if ! git rebase origin/main; then
-                echo "ERROR: Rebase conflict while integrating the latest origin/main."
-                echo "The workflow will stop rather than overwrite either change."
-                git rebase --abort || true
-                exit 1
-              fi
-
-              if git push origin HEAD:main; then
-                echo "STAGE Helm image-tag update pushed successfully."
-                exit 0
-              fi
-
-              echo "Push was rejected because main changed again. Retrying..."
-              sleep 2
-            done
-
-            echo "ERROR: Could not push the STAGE update after 5 attempts."
-            exit 1
-          fi
+          echo "ERROR: could not push after 5 attempts."
+          exit 1
 
