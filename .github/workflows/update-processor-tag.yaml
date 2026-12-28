@@ -1,0 +1,95 @@
+# Receives "processor X was built as image tag <sha>" from the processor's own
+# repository and writes the tag into the DEV values file; Argo CD then deploys it.
+# This repo does NOT build the processors (their source lives in other repos).
+#
+# Call it from the end of each processor's pipeline, after the image is pushed
+# (and scanned/signed there):
+#   curl -fsS -X POST https://api.github.com/repos/rushi1209-svg/Microservices/dispatches \
+#     -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+#     -d '{"event_type":"processor-image-built","client_payload":{"processor":"normaliser","tag":"<40-char sha>"}}'
+# $TOKEN: a fine-grained token (or GitHub App token) limited to THIS repo with
+# "Contents: read and write" (required by the dispatches API). Store it as a secret in each processor repo.
+name: Update Processor Image Tag (DEV)
+
+on:
+  repository_dispatch:
+    types: [processor-image-built]
+  workflow_dispatch:
+    inputs:
+      processor:
+        description: Processor name
+        required: true
+        type: choice
+        options: [normaliser, raw-archiver, ngsi-ld-mapper, history-writer]
+      tag:
+        description: Full 40-character commit SHA of the image
+        required: true
+
+permissions:
+  contents: read
+
+# Same group as docker-build-push.yaml: both push to main, so run one at a time.
+concurrency:
+  group: microservices-main-image-update
+  cancel-in-progress: false
+
+jobs:
+  update-dev:
+    name: Set DEV tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # commit the tag change to main
+    env:
+      # Untrusted input: only ever read through env vars, then validated below.
+      PROCESSOR: ${{ github.event.client_payload.processor || inputs.processor }}
+      IMAGE_TAG: ${{ github.event.client_payload.tag || inputs.tag }}
+    steps:
+      - name: Validate input
+        run: |
+          set -euo pipefail
+          case "$PROCESSOR" in
+            normaliser|raw-archiver|ngsi-ld-mapper|history-writer) ;;
+            *) echo "Unknown processor: $PROCESSOR"; exit 1 ;;
+          esac
+          [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]] || { echo "tag must be a full 40-char commit SHA"; exit 1; }
+
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Update tag and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Keep a copy: the loop resets the checkout to origin/main.
+          cp .github/scripts/set-processor-tag.sh "$RUNNER_TEMP/set-processor-tag.sh"
+          values="helm/processor/values/${PROCESSOR}-dev.yaml"
+
+          # Reset to the latest main and re-apply the edit on every attempt instead of
+          # rebasing, so concurrent tag updates can never conflict.
+          for attempt in 1 2 3 4 5; do
+            echo "Attempt ${attempt}/5"
+            git fetch origin main
+            git reset --hard origin/main
+            bash "$RUNNER_TEMP/set-processor-tag.sh" "$values" "$IMAGE_TAG"
+
+            if git diff --quiet -- "$values"; then
+              echo "$values already uses this tag."
+              exit 0
+            fi
+
+            git add "$values"
+            git commit -m "Update ${PROCESSOR} DEV image tag to ${IMAGE_TAG}"
+            if git push origin HEAD:main; then
+              echo "Pushed."
+              exit 0
+            fi
+            echo "Push rejected because main changed. Retrying..."
+            sleep $((attempt * 2))
+          done
+          echo "ERROR: could not push after 5 attempts."
+          exit 1
