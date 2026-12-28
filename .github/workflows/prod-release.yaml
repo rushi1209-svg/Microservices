@@ -1,9 +1,12 @@
 # DRAFT production release pipeline (order-service + user-service).
 #
 # Before first use:
-#   1. Replace every <SHA> with the full commit SHA of the action's release
-#      (the version to use is in the comment), as docker-build-push.yaml does.
-#   2. Create scripts/set-image-tag.py and scripts/prod-slo-check.sh.
+#   1. Actions are pinned to commit SHAs (version in the trailing comment). Dependabot
+#      proposes updates; re-resolve with `git ls-remote <repo> refs/tags/<tag>^{}`.
+#   2. scripts/prod-slo-check.sh is a starting point: confirm the PROM_URL and the
+#      metric names it queries exist in your Prometheus.
+#   2b. Settings > Actions > General: tick "Allow GitHub Actions to create and approve
+#      pull requests". Without it the promotion PR cannot be opened.
 #   3. Create the "production" environment (required reviewers) in repo settings.
 #   4. Register a self-hosted runner labelled "minikube" (stage-smoke, verify-prod).
 #   5. Confirm Argo CD app / namespace / rollout names and health URLs.
@@ -61,7 +64,7 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "Not on main"; exit 1; }
 
           # order-service and user-service must run the same SHA in STAGE
-          stage_sha=$(python - <<'PY'
+          stage_sha=$(python3 - <<'PY'
           import yaml
           v = yaml.safe_load(open("helm/microservices/values-02-stage.yaml"))
           order = v["orderService"]["image"]["tag"]
@@ -103,9 +106,9 @@ jobs:
     permissions: { contents: read, security-events: write }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: github/codeql-action/init@<SHA> # v3
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with: { languages: javascript-typescript, queries: security-extended }
-      - uses: github/codeql-action/analyze@<SHA> # v3
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
 
   secrets-and-deps:
     needs: preflight
@@ -115,8 +118,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      - uses: gitleaks/gitleaks-action@<SHA> # v2
-      - uses: google/osv-scanner-action/osv-scanner-action@<SHA> # v2
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+      - uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
 
   iac-and-manifests:
     needs: preflight
@@ -125,17 +128,17 @@ jobs:
     permissions: { contents: read, security-events: write }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: azure/setup-helm@<SHA> # v4
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
       - run: |
           helm lint helm/microservices -f helm/microservices/values-03-prod.yaml
           helm template prod helm/microservices -f helm/microservices/values-03-prod.yaml > /tmp/prod.yaml
-      - uses: aquasecurity/trivy-action@<SHA> # v0
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with: { scan-type: config, severity: "HIGH,CRITICAL", exit-code: "1" }
-      - uses: bridgecrewio/checkov-action@<SHA> # v12
+      - uses: bridgecrewio/checkov-action@094c149ca280ac4d3a19155f44f6bcd46ee14724 # v12.3154.0
         with: { directory: terraform/aws }
-      - uses: hadolint/hadolint-action@<SHA> # v3
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with: { dockerfile: Order-service/Dockerfile }
-      - uses: hadolint/hadolint-action@<SHA> # v3
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with: { dockerfile: User-service/Dockerfile }
 
   # ───────────── 3. VERIFY ARTIFACTS (by digest) ─────────────
@@ -168,7 +171,7 @@ jobs:
             --certificate-identity "$CERT_IDENTITY" --certificate-oidc-issuer "$OIDC_ISSUER"
           cosign verify-attestation --type cyclonedx "$REF" \
             --certificate-identity "$CERT_IDENTITY" --certificate-oidc-issuer "$OIDC_ISSUER" >/dev/null
-      - uses: aquasecurity/trivy-action@<SHA> # v0
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ steps.d.outputs.ref }}
           severity: "HIGH,CRITICAL"
@@ -176,7 +179,7 @@ jobs:
           exit-code: "1"
           format: sarif
           output: trivy-${{ matrix.name }}.sarif
-      - uses: github/codeql-action/upload-sarif@<SHA> # v3
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always()
         with:
           sarif_file: trivy-${{ matrix.name }}.sarif
@@ -211,22 +214,27 @@ jobs:
   promote-prod:
     needs: [preflight, approve]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 70
     permissions: { contents: write, pull-requests: write }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: main, fetch-depth: 0 }
-      - name: Set PROD tags for orderService and userService
-        env: { IMAGE_TAG: "${{ needs.preflight.outputs.sha }}" }
-        run: python scripts/set-image-tag.py helm/microservices/values-03-prod.yaml orderService userService
-      - name: Open promotion PR with auto-merge
+      - name: Open promotion PR and wait until it is merged
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION:  ${{ needs.preflight.outputs.version }}
           SHA:      ${{ needs.preflight.outputs.sha }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          python3 .github/scripts/set-image-tag.py helm/microservices/values-03-prod.yaml "$SHA"
+          if git diff --quiet; then
+            echo "PROD already runs ${SHA}; nothing to promote."
+            exit 0
+          fi
+
           branch="release/${VERSION}"
           git switch -c "$branch"
           git commit -am "Release ${VERSION}: promote order-service and user-service ${SHA} to PROD"
@@ -234,7 +242,21 @@ jobs:
           gh pr create --base main --head "$branch" \
             --title "Release ${VERSION}" \
             --body "Promotes order-service and user-service at ${SHA} (signature, SBOM, Trivy and STAGE smoke passed)."
-          gh pr merge "$branch" --squash --auto
+
+          # Auto-merge needs branch protection + the repo setting; if it is not
+          # available, a human merges the PR and this job simply waits for it.
+          gh pr merge "$branch" --squash --auto \
+            || echo "Auto-merge unavailable: merge the PR manually (job waits up to 60 min)."
+
+          # Do not start verification until the change is really on main.
+          for i in $(seq 1 120); do
+            state=$(gh pr view "$branch" --json state --jq .state)
+            [ "$state" = MERGED ] && { echo "PR merged."; exit 0; }
+            [ "$state" = CLOSED ] && { echo "PR was closed without merging."; exit 1; }
+            sleep 30
+          done
+          echo "Timed out waiting for the promotion PR to merge."
+          exit 1
 
   # ───────────── 7. POST-DEPLOY VERIFICATION ─────────────
   verify-prod:
@@ -266,9 +288,10 @@ jobs:
     timeout-minutes: 10
     permissions: { contents: write }
     steps:
-      - uses: softprops/action-gh-release@<SHA> # v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ needs.preflight.outputs.version }}
+          target_commitish: ${{ github.sha }}   # only used when the tag does not exist yet (manual dispatch)
           generate_release_notes: true
 
   notify:
@@ -277,4 +300,5 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: echo "Notify Slack/email: ${{ needs.verify-prod.result }} for ${{ needs.preflight.outputs.version }}"
+      - run: |
+          echo "Notify Slack/email: ${{ needs.verify-prod.result }} for ${{ needs.preflight.outputs.version }}"
