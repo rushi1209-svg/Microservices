@@ -66,31 +66,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # Keep a copy: the loop resets the checkout to origin/main.
-          cp .github/scripts/set-processor-tag.sh "$RUNNER_TEMP/set-processor-tag.sh"
-          values="helm/processor/values/${PROCESSOR}-dev.yaml"
-
-          # Reset to the latest main and re-apply the edit on every attempt instead of
-          # rebasing, so concurrent tag updates can never conflict.
-          for attempt in 1 2 3 4 5; do
-            echo "Attempt ${attempt}/5"
-            git fetch origin main
-            git reset --hard origin/main
-            bash "$RUNNER_TEMP/set-processor-tag.sh" "$values" "$IMAGE_TAG"
-
-            if git diff --quiet -- "$values"; then
-              echo "$values already uses this tag."
-              exit 0
-            fi
-
-            git add "$values"
-            git commit -m "Update ${PROCESSOR} DEV image tag to ${IMAGE_TAG}"
-            if git push origin HEAD:main; then
-              echo "Pushed."
-              exit 0
-            fi
-            echo "Push rejected because main changed. Retrying..."
-            sleep $((attempt * 2))
-          done
-          echo "ERROR: could not push after 5 attempts."
-          exit 1
+          # Run from outside the checkout: the push loop resets it to origin/main.
+          cp .github/scripts/push-tag-update.sh .github/scripts/set-processor-tag.sh "$RUNNER_TEMP/"
+          bash "$RUNNER_TEMP/push-tag-update.sh" \
+            "helm/processor/values/${PROCESSOR}-dev.yaml" "$IMAGE_TAG" \
+            "Update ${PROCESSOR} DEV image tag to ${IMAGE_TAG}" \
+            bash "$RUNNER_TEMP/set-processor-tag.sh"

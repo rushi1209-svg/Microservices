@@ -239,37 +239,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # Keep a copy: the loop below resets the checkout to origin/main.
-          cp .github/scripts/set-image-tag.py "$RUNNER_TEMP/set-image-tag.py"
-          values="helm/microservices/values-01-dev.yaml"
+          # Run from outside the checkout: the push loop resets it to origin/main.
+          cp .github/scripts/push-tag-update.sh .github/scripts/set-image-tag.py "$RUNNER_TEMP/"
+          bash "$RUNNER_TEMP/push-tag-update.sh" \
+            helm/microservices/values-01-dev.yaml "$IMAGE_TAG" \
+            "Update DEV image tags to ${IMAGE_TAG}" \
+            python3 "$RUNNER_TEMP/set-image-tag.py"
 
-          # Never rebase our commit: another run may have changed the same tag lines
-          # (two merges close together), which would conflict. Each attempt starts
-          # from the latest main and re-applies the tag edit, so it cannot conflict.
-          for attempt in 1 2 3 4 5; do
-            echo "Attempt ${attempt}/5"
-            git fetch origin main
-            git reset --hard origin/main
-            python3 "$RUNNER_TEMP/set-image-tag.py" "$values" "$IMAGE_TAG"
-
-            if git diff --quiet -- "$values"; then
-              echo "$values already uses this image tag."
-              exit 0
-            fi
-
-            git add "$values"
-            git commit -m "Update DEV image tags to ${IMAGE_TAG}"
-            if git push origin HEAD:main; then
-              echo "Pushed."
-              exit 0
-            fi
-            echo "Push rejected because main changed. Retrying..."
-            sleep $((attempt * 2))
-          done
-
-          echo "ERROR: could not push after 5 attempts."
-          exit 1
-  
   promote-stage:
     name: Automatically Promote to STAGE
     needs: build-and-push
@@ -293,34 +269,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # Keep a copy: the loop below resets the checkout to origin/main.
-          cp .github/scripts/set-image-tag.py "$RUNNER_TEMP/set-image-tag.py"
-          values="helm/microservices/values-02-stage.yaml"
-
-          # Never rebase our commit: another run may have changed the same tag lines
-          # (two merges close together), which would conflict. Each attempt starts
-          # from the latest main and re-applies the tag edit, so it cannot conflict.
-          for attempt in 1 2 3 4 5; do
-            echo "Attempt ${attempt}/5"
-            git fetch origin main
-            git reset --hard origin/main
-            python3 "$RUNNER_TEMP/set-image-tag.py" "$values" "$IMAGE_TAG"
-
-            if git diff --quiet -- "$values"; then
-              echo "$values already uses this image tag."
-              exit 0
-            fi
-
-            git add "$values"
-            git commit -m "Automatically promote image ${IMAGE_TAG} to STAGE"
-            if git push origin HEAD:main; then
-              echo "Pushed."
-              exit 0
-            fi
-            echo "Push rejected because main changed. Retrying..."
-            sleep $((attempt * 2))
-          done
-
-          echo "ERROR: could not push after 5 attempts."
-          exit 1
+          # Run from outside the checkout: the push loop resets it to origin/main.
+          cp .github/scripts/push-tag-update.sh .github/scripts/set-image-tag.py "$RUNNER_TEMP/"
+          bash "$RUNNER_TEMP/push-tag-update.sh" \
+            helm/microservices/values-02-stage.yaml "$IMAGE_TAG" \
+            "Automatically promote image ${IMAGE_TAG} to STAGE" \
+            python3 "$RUNNER_TEMP/set-image-tag.py"
 
