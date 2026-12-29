@@ -1,0 +1,22 @@
+# Slow consumer: 1 message/s per pod. Messages are 3KB so the pipe buffer holds only a few.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: lagtest, namespace: keda-test}
+spec:
+  selector: {matchLabels: {app: lagtest}}
+  template:
+    metadata: {labels: {app: lagtest}}
+    spec:
+      containers:
+        - name: c
+          image: edenhill/kcat:1.7.1
+          command: ["/bin/sh","-c"]
+          args:
+            - |
+              kcat -b kafka.keda-test.svc.cluster.local:9092 -X security.protocol=SASL_PLAINTEXT -X sasl.mechanisms=PLAIN \
+                -X sasl.username="$U" -X sasl.password="$P" -X auto.offset.reset=earliest -X enable.auto.commit=true \
+                -X auto.commit.interval.ms=1000 -G lagtest -u lag.test | while read -r l; do sleep 1; done
+          env:
+            - {name: U, valueFrom: {secretKeyRef: {name: lagtest-kafka, key: username}}}
+            - {name: P, valueFrom: {secretKeyRef: {name: lagtest-kafka, key: password}}}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
