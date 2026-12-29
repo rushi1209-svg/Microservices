@@ -27,34 +27,9 @@ POC-09 explained why Prometheus, Grafana and Superset are all needed. This POC a
 
 ---
 
-## 2. What changed since POC-09
+## 2. Stream processors on a shared chart
 
-```mermaid
-flowchart LR
-    A["POC-09<br/>22 Dec<br/>plan: app metrics,<br/>alerts, dashboards"] --> B["Processors<br/>28 Dec<br/>shared chart,<br/>4 dev apps,<br/>lag dashboard"]
-    B --> C["Pipeline<br/>28-29 Dec<br/>PR checks, retry script,<br/>prod draft, Dependabot"]
-    C --> D["KEDA<br/>29 Dec<br/>install, template,<br/>e2e test, Helm lint"]
-```
-
-| Date | Commit(s) | Change |
-|---|---|---|
-| 24 Dec | `c903605`, `e165948` (merged 28 Dec) | Dockerfiles bumped from `node:22-alpine` to `node:26-alpine` (Dependabot) |
-| 28 Dec | `a2a2161` | Shared processor chart, four dev values files, four Argo CD apps |
-| 28 Dec | `62ac487` | Workflow that receives processor image tags and updates the DEV values |
-| 28 Dec | `d42c8f4` | Grafana dashboard "Stream Processors - Lag and Errors" |
-| 28 Dec | `86b8d77` | Placeholder processor image so the dev apps can run before real images exist |
-| 28 Dec | `1a82987`, `2d11b3d` | DRAFT production release workflow, then pinned actions and an SLO check script |
-| 28 Dec | `a230c5f` | Fix the DEV/STAGE tag push race: reset to latest `main` and re-apply, instead of rebasing |
-| 29 Dec | `cce5eda`, `c1217b3`, `993c88b`, `0364576`, `60bb843`, `2bdc363`, `0f8e990` | Pipeline hardening (section 4) |
-| 29 Dec | `e3fdd50`, merge `fe70e4e` | Dependabot PR #15: seven GitHub Actions updates |
-| 29 Dec | `0a4c3a6`, `cee0455`, `45754c6` | KEDA install, `ScaledObject` template, end-to-end test |
-| 29 Dec | `2b20beb` | Helm lint on pushes to `helm/` |
-
----
-
-## 3. Stream processors on a shared chart
-
-### 3.1 Why one chart
+### 2.1 Why one chart
 
 The four processors are Kafka consumers built in other repositories. They differ in topic, image and (for one) a database, not in shape. So they share `helm/processor`, and each processor is only a small values file plus an Argo CD Application.
 
@@ -74,7 +49,7 @@ flowchart LR
 
 Topic names come from the dev values files. raw-archiver reads `raw.events.v1` and writes each message unchanged to an object-storage bucket (`smartcity-dev-raw-archive`, a TODO that Terraform will supply), not to a topic. Dead-letter topics are `raw.events.dlq.v1`, `normalised.events.dlq.v1` and `ngsi-ld.entities.dlq.v1`.
 
-### 3.2 What the chart renders
+### 2.2 What the chart renders
 
 | Template | Purpose |
 |---|---|
@@ -88,19 +63,19 @@ Topic names come from the dev values files. raw-archiver reads `raw.events.v1` a
 
 **Contract for every processor image:** `GET /healthz`, `GET /metrics`, and the metric names `consumer_messages_processed_total{result}`, `consumer_dlq_messages_total`, `event_to_map_seconds`.
 
-### 3.3 Deploying
+### 2.3 Deploying
 
 Four Applications, `argocd/18` to `21`, each pointing at `helm/processor` with its own values file and the `dev` namespace. They use `SkipDryRunOnMissingResource=true` because the `ServiceMonitor` CRD comes from the monitoring stack (an earlier Application).
 
 Processor repositories do not edit this repository by hand. They call `update-processor-tag.yaml` (a `repository_dispatch` event), which writes the new image tag into that processor's DEV values file.
 
-### 3.4 Dashboard
+### 2.4 Dashboard
 
 `monitoring/processors-dashboard.yaml` is a ConfigMap picked up by the Grafana sidecar, with a `processor` variable. Panels: consumer lag now, error ratio, pods up, lag over time, throughput, errors, dead-letter rate, and event-to-map latency p95. Lag comes from `kafka_consumergroup_lag`. **No kafka-exporter is deployed in this repository** (only the metric name is referenced), so the lag panels stay empty until one runs against the dev Kafka.
 
 ---
 
-## 4. Pipeline hardening
+## 3. Pipeline hardening
 
 ```mermaid
 flowchart TD
@@ -135,17 +110,17 @@ flowchart TD
 - All tag-writing jobs share one concurrency group (`microservices-main-image-update`), so two never push to `main` together.
 - Pushes made by the bot with `GITHUB_TOKEN` do not trigger other workflows. That is expected, not a bug.
 
-**Path filters matter.** The build workflow runs only for `User-service/**`, `Order-service/**`, or its own file. A change to `argocd/`, `helm/` or `test/` starts no build. That gap is why `helm-lint.yaml` exists (section 5.6).
+**Path filters matter.** The build workflow runs only for `User-service/**`, `Order-service/**`, or its own file. A change to `argocd/`, `helm/` or `test/` starts no build. That gap is why `helm-lint.yaml` exists (section 4.6).
 
 ---
 
-## 5. KEDA lag-based autoscaling
+## 4. KEDA lag-based autoscaling
 
-### 5.1 The problem
+### 4.1 The problem
 
 A Kafka consumer falls behind when producers send faster than it reads. The right signal for "add pods" is **consumer lag** (messages waiting), not CPU. A consumer that is slow on I/O can have low CPU and a growing backlog.
 
-### 5.2 How it works
+### 4.2 How it works
 
 ```mermaid
 flowchart LR
@@ -158,14 +133,14 @@ flowchart LR
 
 A `ScaledObject` with a Kafka trigger makes KEDA create a normal HPA. Desired replicas are roughly `lag / lagThreshold`, bounded by min and max.
 
-### 5.3 Install: `argocd/22-keda.yaml`
+### 4.3 Install: `argocd/22-keda.yaml`
 
 - Argo CD Application using the official chart `keda` `2.21.2`, in namespace `keda`.
 - Prometheus integration on for the operator and the metrics server, so KEDA is scraped by the monitoring stack.
 - `ServerSideApply=true`, because KEDA's CRDs are too large for client-side apply (the last-applied annotation exceeds the 256 KiB limit).
 - Result on Minikube: Application Synced and Healthy, three pods running.
 
-### 5.4 The template: `helm/processor/templates/scaledobject.yaml`
+### 4.4 The template: `helm/processor/templates/scaledobject.yaml`
 
 Renders only when `autoscaling.enabled` is true. It produces:
 
@@ -188,7 +163,7 @@ Renders only when `autoscaling.enabled` is true. It produces:
 
 **KEDA 2.21 note:** `pollingInterval` and `cooldownPeriod` apply only when `minReplicas` is 0 (or an idle count is set). With a minimum of 1, the HPA reads lag itself, about every 15 seconds. The chart's comments say so.
 
-### 5.5 End-to-end test: `test/keda-lag/`
+### 4.5 End-to-end test: `test/keda-lag/`
 
 ```mermaid
 sequenceDiagram
@@ -225,7 +200,7 @@ It runs in a throwaway namespace `keda-test` and cleans up (`KEEP=1` keeps it). 
 
 This covers all four acceptance points: lag rises, pods scale out, lag drains, pods scale in.
 
-### 5.6 Helm lint on pushes: `helm-lint.yaml`
+### 4.6 Helm lint on pushes: `helm-lint.yaml`
 
 - Runs on pushes to `main` that touch `helm/**`, `.github/scripts/helm-check.sh` or the workflow. Also manual.
 - Both this workflow and `pr-checks.yaml` call one script, `.github/scripts/helm-check.sh`, so the rules cannot drift.
@@ -235,7 +210,7 @@ This covers all four acceptance points: lag rises, pods scale out, lag drains, p
 
 ---
 
-## 6. Local verification on Minikube
+## 5. Local verification on Minikube
 
 The dashboards from POC-09 were checked on the local cluster.
 
@@ -254,7 +229,7 @@ Credentials for the local cluster are **not** recorded in this document. Retriev
 
 ---
 
-## 7. Success criteria
+## 6. Success criteria
 
 | # | Criterion | Result |
 |---|---|---|
@@ -268,7 +243,7 @@ Credentials for the local cluster are **not** recorded in this document. Retriev
 
 ---
 
-## 8. Open items and caveats
+## 7. Open items and caveats
 
 | # | Item | Why it matters |
 |---|---|---|
@@ -286,7 +261,7 @@ Credentials for the local cluster are **not** recorded in this document. Retriev
 
 ---
 
-## 9. Risks and trade-offs
+## 8. Risks and trade-offs
 
 | Risk | Mitigation |
 |---|---|
@@ -301,7 +276,7 @@ Credentials for the local cluster are **not** recorded in this document. Retriev
 
 ---
 
-## 10. Conclusion
+## 9. Conclusion
 
 POC-09 gave the reasoning and a plan. This POC adds the delivery side of that platform:
 
