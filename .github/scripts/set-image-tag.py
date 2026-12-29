@@ -3,11 +3,16 @@
 
 usage: set-image-tag.py <values-file> <tag>
 Exactly one `image: / tag:` pair per service must be found, otherwise exit 1.
+The tag must be a full 40-character lowercase commit SHA (the pipeline never uses
+mutable tags), otherwise exit 1 before touching the file.
 """
+import re
 import sys
 from pathlib import Path
 
 path, tag = Path(sys.argv[1]), sys.argv[2]
+if not re.fullmatch(r"[0-9a-f]{40}", tag):
+    sys.exit(f"tag must be a full 40-character commit SHA, got: {tag!r}")
 services = {"userService": 0, "orderService": 0}
 current, inside_image, out = None, False, []
 
