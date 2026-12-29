@@ -210,26 +210,7 @@ This covers all four acceptance points: lag rises, pods scale out, lag drains, p
 
 ---
 
-## 5. Local verification on Minikube
-
-The dashboards from POC-09 were checked on the local cluster.
-
-| Dashboard | Result |
-|---|---|
-| Argo CD | Working |
-| Grafana | Working |
-| Superset | Working |
-| Prometheus | Working |
-
-Credentials for the local cluster are **not** recorded in this document. Retrieve them from the cluster Secrets.
-
-**Local-only finding.** Minikube binds etcd, kube-scheduler and kube-controller-manager metrics to localhost, so Prometheus cannot scrape them and the default rules raise false alerts. A block that disables those monitors and rules was written in `argocd/04-monitoring-prometheus.yaml`. It is **intentionally uncommitted**. It must not reach a real cluster; it belongs in a future `argocd/local/` copy.
-
-**Repository layout decision (advice, not yet implemented).** Keep one repository. Add a `local` environment for Minikube, and add the client's Git server as a second remote. Local is where pipeline and image changes are tried first, then the same commit goes to the client's dev. The split into `values-00-local.yaml`, `argocd/local/` and `argocd/client/` is still to do.
-
----
-
-## 6. Success criteria
+## 5. Success criteria
 
 | # | Criterion | Result |
 |---|---|---|
@@ -243,7 +224,7 @@ Credentials for the local cluster are **not** recorded in this document. Retriev
 
 ---
 
-## 7. Open items and caveats
+## 6. Open items and caveats
 
 | # | Item | Why it matters |
 |---|---|---|
@@ -261,7 +242,7 @@ Credentials for the local cluster are **not** recorded in this document. Retriev
 
 ---
 
-## 8. Risks and trade-offs
+## 7. Risks and trade-offs
 
 | Risk | Mitigation |
 |---|---|
@@ -276,7 +257,7 @@ Credentials for the local cluster are **not** recorded in this document. Retriev
 
 ---
 
-## 9. Conclusion
+## 8. Conclusion
 
 POC-09 gave the reasoning and a plan. This POC adds the delivery side of that platform:
 
