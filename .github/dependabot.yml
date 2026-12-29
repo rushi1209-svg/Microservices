@@ -7,6 +7,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "ci"
     groups:
       actions:
         patterns: ["*"]
@@ -15,16 +17,22 @@ updates:
     directory: /User-service
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "docker"
 
   - package-ecosystem: docker
     directory: /Order-service
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "docker"
 
   - package-ecosystem: npm
     directory: /User-service
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "deps"
     groups:
       npm-user-service:
         patterns: ["*"]
@@ -33,6 +41,8 @@ updates:
     directory: /Order-service
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "deps"
     groups:
       npm-order-service:
         patterns: ["*"]
