@@ -37,6 +37,7 @@ jobs:
   update-dev:
     name: Set DEV tag
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write   # commit the tag change to main
     env:

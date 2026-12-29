@@ -29,6 +29,7 @@ jobs:
   test:
     name: Run API Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
@@ -73,6 +74,7 @@ jobs:
   repo-scan:
     name: Scan Repository (secrets, dependencies, manifests)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
@@ -96,6 +98,7 @@ jobs:
   build-and-push:
     needs: [test, repo-scan]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write   # commit the DEV image-tag update to main
       id-token: write   # keyless cosign signing (GitHub OIDC identity)
@@ -271,6 +274,7 @@ jobs:
     name: Automatically Promote to STAGE
     needs: build-and-push
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write   # commit the STAGE image-tag promotion to main
 
