@@ -1,0 +1,64 @@
+{{- if .Values.autoscaling.enabled }}
+{{- $kafka := .Values.autoscaling.kafka }}
+{{- $topic := required "autoscaling.kafka.topic (or config.INPUT_TOPIC) is required when autoscaling.enabled" (default (get .Values.config "INPUT_TOPIC") $kafka.topic) }}
+{{- if ne (toString $kafka.sasl) "" }}
+# Lets KEDA's Kafka scaler authenticate with the same credentials as the consumer
+# (the Secret the ExternalSecret creates).
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ include "processor.name" . }}-kafka
+  labels:
+    {{- include "processor.labels" . | nindent 4 }}
+spec:
+  secretTargetRef:
+    - parameter: username
+      name: {{ include "processor.kafkaSecret" . }}
+      key: username
+    - parameter: password
+      name: {{ include "processor.kafkaSecret" . }}
+      key: password
+---
+{{- end }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "processor.name" . }}
+  labels:
+    {{- include "processor.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ include "processor.name" . }}
+  minReplicaCount: {{ .Values.autoscaling.minReplicas }}
+  maxReplicaCount: {{ .Values.autoscaling.maxReplicas }}
+  pollingInterval: {{ .Values.autoscaling.pollingInterval }}
+  cooldownPeriod: {{ .Values.autoscaling.cooldownPeriod }}
+  {{- with .Values.autoscaling.behavior }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        {{- toYaml . | nindent 8 }}
+  {{- end }}
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: {{ required "kafka.bootstrapServers is required" .Values.kafka.bootstrapServers | quote }}
+        # The consumer group is the release name (see the Deployment).
+        consumerGroup: {{ include "processor.name" . | quote }}
+        topic: {{ $topic | quote }}
+        lagThreshold: {{ .Values.autoscaling.lagThreshold | quote }}
+        activationLagThreshold: {{ .Values.autoscaling.activationLagThreshold | quote }}
+        offsetResetPolicy: {{ $kafka.offsetResetPolicy | quote }}
+        # More replicas than partitions would sit idle, so KEDA stops at the partition count.
+        allowIdleConsumers: "false"
+        {{- if ne (toString $kafka.sasl) "" }}
+        sasl: {{ $kafka.sasl | quote }}
+        {{- end }}
+        {{- if ne (toString $kafka.tls) "" }}
+        tls: {{ $kafka.tls | quote }}
+        {{- end }}
+      {{- if ne (toString $kafka.sasl) "" }}
+      authenticationRef:
+        name: {{ include "processor.name" . }}-kafka
+      {{- end }}
+{{- end }}

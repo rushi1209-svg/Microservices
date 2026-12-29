@@ -58,3 +58,29 @@ config: {}
 resources:
   requests: {cpu: 50m, memory: 96Mi}
   limits: {cpu: 300m, memory: 256Mi}
+
+# Lag-based autoscaling with KEDA (argocd/22-keda.yaml must be installed first).
+# Scales the consumer on Kafka consumer-group lag: roughly one replica per
+# `lagThreshold` unread messages, never more than the topic has partitions.
+# When enabled, KEDA owns the replica count and the Deployment omits `replicas`
+# (otherwise Argo CD selfHeal would fight the autoscaler); replicaCount is ignored.
+autoscaling:
+  enabled: false
+  minReplicas: 1           # 0 is allowed (scale to idle), but then nothing consumes until lag appears
+  maxReplicas: 6           # keep <= the input topic's partition count
+  lagThreshold: 50         # target lag per replica
+  activationLagThreshold: 0   # lag above this wakes the consumer from 0 (only matters if minReplicas: 0)
+  pollingInterval: 30      # seconds; KEDA 2.21 only uses it with minReplicas 0 (the HPA polls lag itself, ~15s)
+  cooldownPeriod: 300      # seconds with no lag before scaling to 0 (only if minReplicas: 0)
+  # Optional HPA behavior, e.g. slow scale-in so a brief dip in lag doesn't kill consumers:
+  #   behavior:
+  #     scaleDown: {stabilizationWindowSeconds: 120}
+  behavior: {}
+  kafka:
+    topic: ""              # defaults to config.INPUT_TOPIC
+    offsetResetPolicy: latest
+    # How KEDA connects to the brokers. Same credentials as the consumer (the
+    # <name>-kafka Secret). "" = no SASL (plain broker, e.g. local tests).
+    # TODO: confirm the client's mechanism: plaintext | scram_sha256 | scram_sha512
+    sasl: ""
+    tls: ""                # "enable" when the brokers use TLS, "" otherwise
