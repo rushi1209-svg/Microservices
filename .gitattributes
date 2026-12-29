@@ -1,0 +1,9 @@
+# Normalise line endings in the repo. Shell scripts and workflows run on Linux
+# runners: a CRLF in a script breaks it ("bash\r: No such file or directory").
+* text=auto
+*.sh   text eol=lf
+*.py   text eol=lf
+*.yaml text eol=lf
+*.yml  text eol=lf
+Dockerfile text eol=lf
+*.pdf  binary
