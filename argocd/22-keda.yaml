@@ -1,0 +1,40 @@
+# KEDA (event-driven autoscaling). The stream processors (helm/processor) use its
+# Kafka scaler to scale on consumer-group lag: see `autoscaling` in
+# helm/processor/values.yaml. KEDA creates and drives a normal HPA per ScaledObject.
+#
+# ServerSideApply is required: the KEDA CRDs are too large for client-side apply
+# (the last-applied annotation exceeds the 256KiB limit).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keda
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://kedacore.github.io/charts
+    chart: keda
+    targetRevision: "2.21.2"
+    helm:
+      releaseName: keda
+      values: |
+        # Scrape KEDA's own metrics with the kube-prometheus-stack in `monitoring`.
+        prometheus:
+          operator:
+            enabled: true
+            serviceMonitor:
+              enabled: true
+          metricServer:
+            enabled: true
+            serviceMonitor:
+              enabled: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: keda
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
