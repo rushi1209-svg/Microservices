@@ -12,3 +12,12 @@ alertmanager.yaml
 **/.terraform/
 *.tfstate*
 *.tfvars
+
+# OS and editor leftovers
+.DS_Store
+Thumbs.db
+
+# Local environment files and logs
+.env
+.env.*
+*.log
