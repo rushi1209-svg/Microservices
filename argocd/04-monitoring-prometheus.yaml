@@ -132,6 +132,23 @@ spec:
               cpu: 300m
               memory: 256Mi
 
+        # LOCAL (minikube) ONLY: minikube binds etcd, kube-scheduler and
+        # kube-controller-manager metrics to localhost, so Prometheus can never
+        # scrape them and the stack fires false TargetDown / etcd* / Kube*Unreachable
+        # alerts. Remove these overrides for real clusters (stage/prod), where the
+        # control-plane metrics are reachable and these alerts are meaningful.
+        kubeEtcd:
+          enabled: false
+        kubeScheduler:
+          enabled: false
+        kubeControllerManager:
+          enabled: false
+        defaultRules:
+          rules:
+            etcd: false
+            kubeSchedulerAlerting: false
+            kubeControllerManager: false
+
         kubeStateMetrics:
           enabled: true
 
