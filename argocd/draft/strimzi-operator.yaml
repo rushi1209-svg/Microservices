@@ -1,0 +1,40 @@
+# DRAFT: Strimzi Kafka operator. NOT APPLIED, NOT TESTED.
+#
+# Runs Kafka inside the cluster, for a Minikube/dev broker that behaves like MSK
+# (SASL/SCRAM over TLS). Lives in argocd/draft/ so nothing applies it by accident.
+# See docs/kafka-options.md for when to use Strimzi and when to use Amazon MSK.
+#
+# The operator is installed in the `kafka` namespace and watches that namespace only,
+# which matches the placeholder address kafka.kafka.svc.cluster.local used by the
+# processors today.
+#
+# TODO: confirm the chart version supports the Kafka version in k8s/strimzi-draft/kafka.yaml
+# (3.9.0). Strimzi publishes the supported Kafka versions per release.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: strimzi-operator
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://strimzi.io/charts/
+    chart: strimzi-kafka-operator
+    targetRevision: "0.45.0"
+    helm:
+      releaseName: strimzi-operator
+      values: |
+        watchNamespaces: []        # empty = the namespace the operator is installed in
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}
+          limits: {cpu: 500m, memory: 384Mi}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kafka
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
