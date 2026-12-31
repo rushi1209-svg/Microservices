@@ -1,0 +1,35 @@
+# DRAFT: dead-letter topics. NOT APPLIED, NOT TESTED.
+# Failed messages from the normaliser and the ngsi-ld-mapper land here. Kept longer
+# than the pipeline topics (14 days) so a person has time to look at them.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata:
+  name: raw.events.dlq.v1
+  namespace: kafka
+  labels: {strimzi.io/cluster: events}
+spec:
+  partitions: 6
+  replicas: 1
+  config: {retention.ms: "1209600000"}
+---
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata:
+  name: normalised.events.dlq.v1
+  namespace: kafka
+  labels: {strimzi.io/cluster: events}
+spec:
+  partitions: 6
+  replicas: 1
+  config: {retention.ms: "1209600000"}
+---
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata:
+  name: ngsi-ld.entities.dlq.v1
+  namespace: kafka
+  labels: {strimzi.io/cluster: events}
+spec:
+  partitions: 6
+  replicas: 1
+  config: {retention.ms: "1209600000"}
