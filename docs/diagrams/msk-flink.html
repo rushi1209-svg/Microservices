@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Amazon MSK and Flink Operator: diagrams and explanation</title>
+<style>
+  @page { size: A4; margin: 14mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1f2937; font-size: 10.5pt; line-height: 1.45; margin: 0; }
+  h1 { font-size: 22pt; margin: 0 0 4px; color: #0f172a; }
+  h2 { font-size: 15pt; margin: 0 0 6px; color: #0f172a; border-bottom: 2px solid #2563eb; padding-bottom: 4px; }
+  h3 { font-size: 11.5pt; margin: 14px 0 4px; color: #1d4ed8; }
+  p { margin: 4px 0 6px; }
+  .sub { color: #475569; margin-bottom: 14px; }
+  .page { page-break-before: always; }
+  table { border-collapse: collapse; width: 100%; margin: 6px 0 10px; font-size: 9.5pt; }
+  th, td { border: 1px solid #cbd5e1; padding: 4px 7px; text-align: left; vertical-align: top; }
+  th { background: #eff6ff; }
+  ol, ul { margin: 4px 0 8px; padding-left: 20px; }
+  li { margin: 2px 0; }
+  .note { background: #fef9c3; border-left: 4px solid #eab308; padding: 6px 10px; margin: 8px 0; }
+  .fig { border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px; margin: 8px 0; page-break-inside: avoid; }
+  .legend span { display: inline-block; padding: 1px 8px; margin-right: 6px; border-radius: 4px; font-size: 9pt; border: 1px solid #94a3b8; }
+  code { background: #f1f5f9; padding: 0 3px; border-radius: 3px; font-size: 9.5pt; }
+  svg text { font-family: "Segoe UI", Arial, sans-serif; font-size: 12px; fill: #0f172a; }
+  svg .halo { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+  svg .gl { font-size: 11px; font-weight: 600; fill: #475569; }
+</style>
+</head>
+<body>
+
+<!-- ============ PAGE 1 ============ -->
+<h1>Amazon MSK and the Flink Kubernetes Operator</h1>
+<div class="sub">Diagrams, detailed walkthrough and relevance to the Microservices project &middot; 31 December 2026</div>
+
+<h2>1. Purpose and scope</h2>
+<p>This document explains four diagrams: how Amazon MSK is built, how the Flink Kubernetes Operator runs and upgrades a job, how the two work together, and where they would sit in this project's Kafka pipeline.</p>
+
+<div class="note"><b>Important:</b> a search of the repository found <b>no mention of MSK or Flink</b>. What the repository does contain is a Kafka-based pipeline of four stream processors, KEDA lag-based autoscaling, and Kafka credentials fetched from AWS Secrets Manager (see <code>POC-10</code>). Statements in this document about MSK or Flink in the project are therefore <b>inferences</b>, and each one is labelled as such.</div>
+
+<h2>2. Where each technology stands today</h2>
+<table>
+  <tr><th style="width:22%">Technology</th><th style="width:20%">In the repo?</th><th>Detail</th></tr>
+  <tr><td>Apache Kafka</td><td>Yes (consumers only)</td><td>Four processors read and write topics such as <code>raw.events.v1</code>. The broker address is a placeholder (<code>kafka.kafka.svc.cluster.local:9092</code>); the real one is not decided (open items O1, O2).</td></tr>
+  <tr><td>Amazon MSK</td><td>No</td><td>A plausible target for the real broker: credentials already come from AWS Secrets Manager through External Secrets, which matches MSK's SASL/SCRAM model.</td></tr>
+  <tr><td>KEDA</td><td>Yes</td><td>Installed by Argo CD, with a <code>ScaledObject</code> template in <code>helm/processor</code>. Proven on Minikube; not enabled for any processor yet.</td></tr>
+  <tr><td>Apache Flink / operator</td><td>No</td><td>Not needed by the current stateless processors. Relevant only if stateful processing (windows, joins, exactly-once) is added.</td></tr>
+</table>
+
+<h2>3. How to read the four diagrams</h2>
+<table>
+  <tr><th style="width:8%">#</th><th style="width:30%">Diagram</th><th>Question it answers</th></tr>
+  <tr><td>1</td><td>MSK architecture</td><td>What does AWS run for me, and what do I still own?</td></tr>
+  <tr><td>2</td><td>Flink operator workflow</td><td>What happens when I deploy a Flink job, and later upgrade it?</td></tr>
+  <tr><td>3</td><td>MSK plus Flink together</td><td>How do a managed Kafka and a stateful processor connect on EKS?</td></tr>
+  <tr><td>4</td><td>Fit to this project</td><td>Which parts exist today, and where would the rest go?</td></tr>
+</table>
+
+<h3>Colour key used in the diagrams</h3>
+<p class="legend">
+  <span style="background:#dbeafe">Kafka topic / MSK</span>
+  <span style="background:#dcfce7">Application / processor</span>
+  <span style="background:#ffedd5">AWS / platform service</span>
+  <span style="background:#f3f4f6;border-style:dashed">Not in the repo (proposed)</span>
+</p>
+
+<!-- ============ DIAGRAM 1 ============ -->
+<div class="page">
+<h2>Diagram 1: Amazon MSK architecture</h2>
+<div class="fig" id="d1"></div>
+
+<h3>What the diagram shows</h3>
+<p>Amazon MSK is Apache Kafka run by AWS. The large box is your AWS VPC. Inside it, the MSK cluster is a set of Kafka brokers placed in different Availability Zones (AZ-a, AZ-b, AZ-c). Producers write to the cluster, consumers read from it, and supporting AWS services handle secrets, encryption and monitoring.</p>
+
+<h3>Walkthrough</h3>
+<ol>
+  <li><b>Brokers across three AZs.</b> Each topic is split into partitions. Every partition has a leader on one broker and replicas on the others (the two-way arrows). If one AZ fails, a replica on another broker is promoted and the topic keeps working.</li>
+  <li><b>Producers to the cluster.</b> Applications connect over TLS. Port 9096 is used for SASL/SCRAM and port 9098 for IAM access control. Plain SASL/PLAIN is not offered by MSK.</li>
+  <li><b>Cluster to consumers.</b> Consumers in a consumer group each take a share of the partitions. Their progress is stored as committed offsets; the gap between the newest offset and the committed one is the <b>consumer lag</b>.</li>
+  <li><b>Secrets Manager.</b> For SCRAM, usernames and passwords live in a Secrets Manager secret that is <b>associated</b> with the cluster. The cluster checks client logins against it.</li>
+  <li><b>KMS.</b> A customer-managed KMS key encrypts that secret. (MSK also encrypts data at rest and in transit.)</li>
+  <li><b>Monitoring.</b> MSK publishes metrics to CloudWatch, and brokers can expose JMX and node metrics for Prometheus.</li>
+</ol>
+
+<h3>Who owns what</h3>
+<table>
+  <tr><th style="width:50%">AWS manages</th><th>You still manage</th></tr>
+  <tr><td>Broker hosts, patching and replacement, multi-AZ placement, controller nodes (ZooKeeper or KRaft), storage volumes, replication plumbing</td><td>Topics, partition counts, retention, ACLs, client configuration, capacity choice (instance type, broker count or Serverless), consumer lag and scaling</td></tr>
+</table>
+
+<h3>Deployment types</h3>
+<ul>
+  <li><b>Provisioned:</b> you choose broker instance type, count and storage. Most control and the most predictable behaviour.</li>
+  <li><b>Express brokers:</b> faster scaling and less tuning than standard provisioned brokers.</li>
+  <li><b>Serverless:</b> AWS manages capacity; there are limits on partitions and some features. IAM authentication only.</li>
+</ul>
+
+<h3>Relevance to this project (inference)</h3>
+<p>The processors already read Kafka credentials from AWS Secrets Manager through External Secrets. That is the same pattern MSK uses for SCRAM, so switching the placeholder address to an MSK bootstrap string would mostly mean confirming the mechanism (SCRAM-SHA-512 or IAM) and TLS. The dev test broker uses SASL/PLAIN, which MSK does not support, so the real-broker test in open item O2 must use SCRAM or IAM.</p>
+</div>
+
+<!-- ============ DIAGRAM 2 ============ -->
+<div class="page">
+<h2>Diagram 2: Flink Kubernetes Operator workflow</h2>
+<div class="fig" id="d2"></div>
+
+<h3>What the diagram shows</h3>
+<p>A sequence diagram, read top to bottom. Each vertical line is a participant and each arrow is a message. The first half is the first deployment of a job. After the dashed divider is the upgrade of a job that is already running.</p>
+
+<h3>Background</h3>
+<p><b>Apache Flink</b> is a stateful stream-processing engine. A job reads from a source such as Kafka, applies logic such as windows, joins and aggregations, and keeps <b>keyed state</b>. Flink periodically writes that state as a <b>checkpoint</b> to durable storage such as S3, which gives exactly-once results after a failure. The <b>Flink Kubernetes Operator</b> manages this on Kubernetes through custom resources, so a Flink job is declared in YAML like any other workload.</p>
+
+<h3>Walkthrough: first deployment</h3>
+<ol>
+  <li><b>Apply.</b> Git or Argo CD applies a <code>FlinkDeployment</code> resource: image, jar, parallelism, memory and CPU, and an <code>upgradeMode</code>.</li>
+  <li><b>Watch.</b> The Kubernetes API stores it, and the operator is notified.</li>
+  <li><b>Create.</b> The operator creates the JobManager (the coordinator) and TaskManager pods (the workers) and submits the job.</li>
+  <li><b>Consume.</b> The job reads the MSK or Kafka topic using the Kafka connector.</li>
+  <li><b>Checkpoint.</b> State is saved to S3 at a regular interval.</li>
+</ol>
+
+<h3>Walkthrough: upgrade</h3>
+<ol start="6">
+  <li><b>Update.</b> A new image or changed spec is applied to the same resource.</li>
+  <li><b>Savepoint.</b> With <code>upgradeMode: savepoint</code> the operator asks the job to take a savepoint, a consistent snapshot you trigger on purpose.</li>
+  <li><b>Write.</b> The savepoint is stored in S3.</li>
+  <li><b>Redeploy.</b> The operator stops the old job and starts the new version.</li>
+  <li><b>Restore.</b> The new job loads its state from the savepoint.</li>
+  <li><b>Resume.</b> It continues from the saved Kafka offsets, so no records are lost or processed twice.</li>
+</ol>
+
+<h3>Key terms</h3>
+<table>
+  <tr><th style="width:24%">Term</th><th>Meaning</th></tr>
+  <tr><td><code>FlinkDeployment</code></td><td>Application mode: one Flink cluster runs one job. The usual production choice.</td></tr>
+  <tr><td><code>FlinkSessionJob</code></td><td>A job submitted to a shared, long-running session cluster.</td></tr>
+  <tr><td><code>upgradeMode</code></td><td><code>stateless</code> (start fresh), <code>last-state</code> (resume from the latest checkpoint), or <code>savepoint</code> (take a savepoint first; the safest).</td></tr>
+  <tr><td>Checkpoint vs savepoint</td><td>Checkpoints are automatic and used for crash recovery. Savepoints are manual and used for planned upgrades.</td></tr>
+</table>
+
+<h3>Relevance to this project (inference)</h3>
+<p>The workflow is declarative, so Argo CD could manage it the same way it manages KEDA in <code>argocd/22-keda.yaml</code>: one Application for the operator (Helm chart, which also needs cert-manager for its webhook) and one for each <code>FlinkDeployment</code>. Today's processors are stateless and do not need this.</p>
+</div>
+
+<!-- ============ DIAGRAM 3 ============ -->
+<div class="page">
+<h2>Diagram 3: MSK and Flink together</h2>
+<div class="fig" id="d3"></div>
+
+<h3>What the diagram shows</h3>
+<p>The end-to-end data path. Events enter an MSK input topic, a Flink job running on EKS processes them, and results go to an output topic and to a database or S3. The operator, driven by Git, owns the job's lifecycle. State is kept in S3.</p>
+
+<h3>Walkthrough</h3>
+<ol>
+  <li><b>Input.</b> Producers publish events to the MSK input topic.</li>
+  <li><b>Deployment.</b> Git and Argo CD apply the <code>FlinkDeployment</code> YAML to the EKS cluster. The Flink Operator picks it up and manages the job (the "manages" arrow).</li>
+  <li><b>Processing.</b> The JobManager coordinates and the TaskManagers do the work: windowing, joining, enriching, de-duplicating. Parallelism can be up to the number of input partitions.</li>
+  <li><b>Output.</b> Results go to an MSK output topic for downstream consumers, and to a sink such as PostgreSQL or S3.</li>
+  <li><b>State.</b> Checkpoints and savepoints are written to S3. After a crash or an upgrade the job restores from them and resumes at the correct Kafka offsets.</li>
+</ol>
+
+<h3>Connection details</h3>
+<table>
+  <tr><th style="width:26%">Concern</th><th>How it is handled</th></tr>
+  <tr><td>Network</td><td>EKS and MSK must be reachable inside the VPC: matching subnets or routing, and security groups allowing the broker port.</td></tr>
+  <tr><td>Authentication</td><td>Kafka connector configured with the MSK bootstrap string and either SASL/SCRAM credentials (from a Kubernetes Secret) or IAM (with an IAM role for the service account, IRSA).</td></tr>
+  <tr><td>State storage</td><td>An S3 bucket, with an IAM role giving the pods read and write access.</td></tr>
+  <tr><td>Scaling</td><td>Flink's own autoscaler can adjust parallelism. KEDA scales plain consumers, not Flink jobs.</td></tr>
+</table>
+
+<h3>Relevance to this project (inference)</h3>
+<p>The project's processors would take the place of the Flink box only if the logic became stateful. The surrounding pieces (Git as the source of truth, Argo CD, External Secrets for credentials) are already in place and would be reused.</p>
+</div>
+
+<!-- ============ DIAGRAM 4 ============ -->
+<div class="page">
+<h2>Diagram 4: Where this fits in the Microservices project</h2>
+<div class="fig" id="d4"></div>
+
+<h3>What the diagram shows</h3>
+<p>The existing event pipeline from POC-10, with the proposed parts marked. Blue boxes are Kafka topics, green boxes are processors, orange boxes are platform services, and the dashed grey box is something that is <b>not in the repo</b>.</p>
+
+<h3>Walkthrough of the existing pipeline</h3>
+<ol>
+  <li><b>normaliser</b> reads <code>raw.events.v1</code> and writes <code>normalised.events.v1</code>.</li>
+  <li><b>ngsi-ld-mapper</b> reads the normalised events and writes <code>ngsi-ld.entities.v1</code>.</li>
+  <li><b>history-writer</b> reads the entities and stores them in PostgreSQL.</li>
+  <li><b>raw-archiver</b> reads <code>raw.events.v1</code> in parallel and stores each message unchanged in object storage.</li>
+  <li>Failures from the normaliser and mapper go to dead-letter topics (not drawn, to keep the picture readable).</li>
+</ol>
+
+<h3>Supporting platform pieces</h3>
+<ul>
+  <li><b>External Secrets</b> pulls the SASL credentials from AWS Secrets Manager into the processors (dashed arrow). Nothing secret is stored in Git.</li>
+  <li><b>KEDA</b> reads consumer lag for a processor's consumer group and scales that Deployment between its minimum and maximum replicas. Tested end to end on Minikube; not yet enabled for any processor.</li>
+</ul>
+
+<h3>Where MSK and Flink would fit</h3>
+<table>
+  <tr><th style="width:18%">Technology</th><th>Placement and what would change</th></tr>
+  <tr><td>Amazon MSK</td><td>Replaces the placeholder broker behind all blue topic boxes. Needed: the real bootstrap address, the SASL mechanism (SCRAM-SHA-512 or IAM), TLS, and a lag exporter (the Grafana lag panels have no data source yet, open item O11).</td></tr>
+  <tr><td>Flink</td><td>Would replace the normaliser or the mapper (the dashed box between the normalised topic and the entities topic), only if you need windows, joins across topics, de-duplication or exactly-once guarantees. KEDA would then no longer scale that step; Flink's autoscaler would.</td></tr>
+</table>
+
+<h3>Open decisions that block the next step</h3>
+<ul>
+  <li>O1: confirm the real dev Kafka address (is it MSK?).</li>
+  <li>O2: confirm the SASL mechanism and TLS, then test against a real broker.</li>
+  <li>O3: KEDA must exist on the client's cluster before any processor enables autoscaling.</li>
+  <li>O11: deploy a kafka-exporter so the lag dashboard has data.</li>
+</ul>
+<div class="note"><b>Recommendation:</b> resolve O1 and O2 first. MSK is the likelier of the two technologies to matter; add Flink only when a concrete stateful requirement appears.</div>
+</div>
+
+<script>
+/* ---------- tiny SVG helpers ---------- */
+const FILL = { topic:'#dbeafe', app:'#dcfce7', aws:'#ffedd5', future:'#f3f4f6', part:'#ede9fe' };
+const STROKE = { topic:'#2563eb', app:'#16a34a', aws:'#ea580c', future:'#6b7280', part:'#7c3aed' };
+
+function tx(x, y, label, cls) {
+  const lines = String(label).split('\n');
+  const y0 = y - (lines.length - 1) * 7 + 4;
+  return `<text x="${x}" y="${y0}" text-anchor="middle" ${cls ? `class="${cls}"` : ''}>` +
+    lines.map((l, i) => `<tspan x="${x}" dy="${i ? 14 : 0}">${l}</tspan>`).join('') + `</text>`;
+}
+function box(x, y, w, h, label, kind) {
+  const dash = kind === 'future' ? ' stroke-dasharray="6 4"' : '';
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="7" fill="${FILL[kind]}" stroke="${STROKE[kind]}" stroke-width="1.5"${dash}/>` +
+    tx(x + w / 2, y + h / 2, label);
+}
+function grp(x, y, w, h, label, color) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="9" fill="${color || '#f8fafc'}" fill-opacity="0.6" stroke="#94a3b8" stroke-dasharray="5 4"/>` +
+    `<text x="${x + 8}" y="${y + 15}" class="gl">${label}</text>`;
+}
+function arr(pts, label, o) {
+  o = o || {};
+  const [x1, y1, x2, y2] = pts;
+  const dash = o.dashed ? ' stroke-dasharray="5 4"' : '';
+  const start = o.both ? ' marker-start="url(#ah)"' : '';
+  let s = `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#334155" stroke-width="1.5"${dash} marker-end="url(#ah)"${start}/>`;
+  if (label) {
+    const lx = (x1 + x2) / 2 + (o.dx || 0), ly = (y1 + y2) / 2 + (o.dy || -5);
+    s += `<text x="${lx}" y="${ly}" text-anchor="middle" class="halo" style="font-size:11px">${label}</text>`;
+  }
+  return s;
+}
+function svg(id, w, h, body) {
+  document.getElementById(id).innerHTML =
+    `<svg viewBox="0 0 ${w} ${h}" width="100%" xmlns="http://www.w3.org/2000/svg">` +
+    `<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">` +
+    `<path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker></defs>${body}</svg>`;
+}
+
+/* ---------- Diagram 1: MSK architecture ---------- */
+(function () {
+  let b = '';
+  b += grp(150, 10, 470, 410, 'AWS VPC (private subnets)', '#f0f9ff');
+  b += grp(170, 40, 430, 250, 'Amazon MSK cluster (managed by AWS)', '#eff6ff');
+  b += box(190, 85, 120, 62, 'Broker\nAZ-a', 'topic');
+  b += box(320, 85, 120, 62, 'Broker\nAZ-b', 'topic');
+  b += box(450, 85, 120, 62, 'Broker\nAZ-c', 'topic');
+  b += arr([310, 116, 320, 116], '', { both: true });
+  b += arr([440, 116, 450, 116], '', { both: true });
+  b += `<text x="385" y="75" text-anchor="middle" class="gl">replication between brokers</text>`;
+  b += tx(385, 185, 'Topics split into partitions: one leader + replicas on other brokers');
+  b += tx(385, 215, 'Ports: 9096 (SASL/SCRAM over TLS), 9098 (IAM over TLS)');
+  b += tx(385, 245, 'Controllers (ZooKeeper or KRaft) and storage also managed by AWS');
+  b += box(190, 330, 170, 56, 'AWS Secrets Manager\nSCRAM credentials', 'aws');
+  b += box(410, 330, 170, 56, 'AWS KMS\ncustomer-managed key', 'aws');
+  b += arr([275, 330, 275, 290], 'associated', { dashed: true, dx: 38, dy: 4 });
+  b += arr([410, 358, 360, 358], 'encrypts', { dashed: true });
+  b += box(10, 165, 120, 62, 'Producers\n(applications)', 'app');
+  b += box(640, 165, 110, 62, 'Consumers\n(consumer groups)', 'app');
+  b += arr([130, 196, 170, 196], '');
+  b += arr([600, 196, 640, 196], '');
+  b += tx(65, 255, 'write', 'gl');
+  b += tx(695, 255, 'read + commit\noffsets', 'gl');
+  b += box(640, 335, 110, 56, 'CloudWatch /\nPrometheus', 'aws');
+  b += arr([560, 290, 650, 335], 'metrics', { dashed: true, dx: 10, dy: -4 });
+  svg('d1', 760, 430, b);
+})();
+
+/* ---------- Diagram 2: Flink operator sequence ---------- */
+(function () {
+  const P = [
+    ['Git /\nArgo CD', 60], ['Kubernetes\nAPI', 180], ['Flink\nOperator', 300],
+    ['JobManager +\nTaskManagers', 430], ['S3 state store\n(checkpoints)', 570], ['MSK /\nKafka', 705]
+  ];
+  const H = 560;
+  let b = '';
+  P.forEach(([name, x]) => {
+    b += `<line x1="${x}" y1="52" x2="${x}" y2="${H - 10}" stroke="#94a3b8" stroke-dasharray="4 4"/>`;
+    b += box(x - 52, 6, 104, 44, name, name.startsWith('S3 ') || name.startsWith('MSK') ? 'aws' : (name.startsWith('Job') ? 'app' : 'part'));
+  });
+  const X = i => P[i][1];
+  let y = 84, n = 0;
+  function msg(from, to, label, dashed) {
+    n++;
+    b += arr([X(from), y, X(to), y], '', { dashed });
+    const mx = (X(from) + X(to)) / 2;
+    b += `<text x="${mx}" y="${y - 6}" text-anchor="middle" class="halo" style="font-size:11px">${n}. ${label}</text>`;
+    y += 36;
+  }
+  msg(0, 1, 'apply FlinkDeployment');
+  msg(1, 2, 'watch event');
+  msg(2, 3, 'create JobManager + TaskManager pods');
+  msg(3, 5, 'consume input topic');
+  msg(3, 4, 'periodic checkpoints (state)');
+  y += 6;
+  b += `<rect x="20" y="${y - 14}" width="720" height="24" rx="4" fill="#fef9c3" stroke="#eab308"/>`;
+  b += tx(380, y - 2, 'Later: a new image or spec is applied (upgrade)', 'gl');
+  y += 38;
+  msg(0, 1, 'update FlinkDeployment');
+  msg(2, 3, 'trigger savepoint');
+  msg(3, 4, 'write savepoint');
+  msg(2, 3, 'stop old job, redeploy new version');
+  msg(4, 3, 'restore state from savepoint', true);
+  msg(3, 5, 'resume from saved offsets');
+  svg('d2', 760, H, b);
+})();
+
+/* ---------- Diagram 3: MSK + Flink ---------- */
+(function () {
+  let b = '';
+  b += box(10, 205, 100, 52, 'Producers', 'app');
+  b += box(140, 205, 110, 52, 'MSK topic\n(input)', 'topic');
+  b += arr([110, 231, 140, 231], '');
+  b += grp(285, 20, 340, 320, 'EKS cluster', '#f0fdf4');
+  b += box(310, 50, 140, 50, 'Flink Kubernetes\nOperator', 'part');
+  b += grp(305, 130, 305, 190, 'FlinkDeployment (application mode)', '#ffffff');
+  b += box(325, 160, 140, 44, 'JobManager', 'app');
+  b += box(325, 230, 265, 62, 'TaskManagers\nwindows, joins, enrichment, state', 'app');
+  b += arr([375, 100, 375, 130], 'manages', { dx: 32, dy: 2 });
+  b += arr([395, 204, 395, 230], 'coordinates', { dx: 38, dy: 2 });
+  b += arr([250, 231, 325, 261], 'consume');
+  b += box(655, 205, 95, 52, 'MSK topic\n(output)', 'topic');
+  b += box(655, 285, 95, 52, 'PostgreSQL\n/ S3 sink', 'aws');
+  b += arr([590, 245, 655, 231], 'results', { dy: -6 });
+  b += arr([590, 275, 655, 305], '');
+  b += box(325, 370, 265, 48, 'S3 state store\n(checkpoints + savepoints)', 'aws');
+  b += arr([457, 292, 457, 370], 'checkpoints', { dashed: true, dx: 38 });
+  b += box(10, 45, 150, 52, 'Git + Argo CD\n(FlinkDeployment YAML)', 'aws');
+  b += arr([160, 71, 310, 75], 'applies');
+  svg('d3', 760, 430, b);
+})();
+
+/* ---------- Diagram 4: Project fit ---------- */
+(function () {
+  let b = '';
+  const w = 110, h = 46, y = 60;
+  const X = [10, 150, 290, 430, 570];
+  b += box(X[0], y, w, h, 'raw.events.v1', 'topic');
+  b += box(X[1], y, w, h, 'normaliser', 'app');
+  b += box(X[2], y, w, h, 'normalised\n.events.v1', 'topic');
+  b += box(X[3], y, w, h, 'ngsi-ld-mapper', 'app');
+  b += box(X[4], y, w, h, 'ngsi-ld\n.entities.v1', 'topic');
+  for (let i = 0; i < 4; i++) b += arr([X[i] + w, y + h / 2, X[i + 1], y + h / 2], '');
+  b += `<text x="380" y="30" text-anchor="middle" class="gl">Existing pipeline (POC-10): blue = Kafka topics (likely MSK), green = processors</text>`;
+  // history writer chain
+  b += box(640, 175, 110, 46, 'history-writer', 'app');
+  b += arr([650, y + h, 690, 175], '', {});
+  b += box(640, 275, 110, 46, 'PostgreSQL\nappdb_dev', 'aws');
+  b += arr([695, 221, 695, 275], '');
+  // raw archiver chain
+  b += box(10, 175, 110, 46, 'raw-archiver', 'app');
+  b += arr([65, y + h, 65, 175], '');
+  b += box(10, 275, 110, 46, 'Object storage\n(S3 bucket)', 'aws');
+  b += arr([65, 221, 65, 275], '');
+  // flink future
+  b += box(310, 175, 220, 46, 'Flink job (not in repo)\nonly if stateful logic is needed', 'future');
+  b += arr([345, y + h, 345, 175], 'could replace\nthe processors', { dashed: true, dx: 52, dy: 10 });
+  b += arr([530, 190, 595, y + h], '', { dashed: true });
+  // platform
+  b += box(330, 380, 160, 50, 'External Secrets\nAWS Secrets Manager', 'aws');
+  b += arr([355, 380, 250, y + h], 'SASL credentials', { dashed: true, dx: 62, dy: 40 });
+  b += box(120, 380, 150, 50, 'KEDA\nlag-based autoscaling', 'aws');
+  b += arr([175, 380, 175, y + h], 'reads lag, scales', { dx: 52, dy: 0 });
+  // legend
+  b += box(560, 380, 190, 50, 'Placeholder broker today:\nlikely Amazon MSK', 'topic');
+  svg('d4', 760, 450, b);
+})();
+</script>
+</body>
+</html>
