@@ -43,3 +43,8 @@ terraform apply -var associate_scram_secret=true ...   # now MSK can validate th
 - **Sizing, multi-region, cost.** All defaults are guesses.
 - **Checkov.** `prod-release.yaml` scans `terraform/aws` recursively, so this folder is
   scanned too. Findings are possible and should be reviewed, not suppressed blindly.
+
+## Alternative
+
+If the client does not use MSK, a Strimzi broker in the cluster is the other option:
+see `k8s/strimzi-draft/` and `docs/kafka-options.md`.
