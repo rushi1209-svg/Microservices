@@ -1,0 +1,35 @@
+# DRAFT: the three pipeline topics. NOT APPLIED, NOT TESTED.
+# Names come from helm/processor/values/*-dev.yaml. 6 partitions, so autoscaling
+# maxReplicas of 6 never exceeds the partition count.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata:
+  name: raw.events.v1
+  namespace: kafka
+  labels: {strimzi.io/cluster: events}
+spec:
+  partitions: 6
+  replicas: 1
+  config: {retention.ms: "604800000"}
+---
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata:
+  name: normalised.events.v1
+  namespace: kafka
+  labels: {strimzi.io/cluster: events}
+spec:
+  partitions: 6
+  replicas: 1
+  config: {retention.ms: "604800000"}
+---
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata:
+  name: ngsi-ld.entities.v1
+  namespace: kafka
+  labels: {strimzi.io/cluster: events}
+spec:
+  partitions: 6
+  replicas: 1
+  config: {retention.ms: "604800000"}
