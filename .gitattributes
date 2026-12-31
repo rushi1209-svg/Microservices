@@ -7,3 +7,4 @@
 *.yml  text eol=lf
 Dockerfile text eol=lf
 *.pdf  binary
+*.tf   text eol=lf
