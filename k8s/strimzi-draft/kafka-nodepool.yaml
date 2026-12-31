@@ -1,0 +1,23 @@
+# DRAFT: one combined controller+broker node for dev. NOT APPLIED, NOT TESTED.
+# Strimzi in KRaft mode (no ZooKeeper) defines the brokers in a KafkaNodePool.
+# For anything beyond a laptop, use 3 nodes and separate controller and broker pools.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaNodePool
+metadata:
+  name: dual-role
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: events   # must match the Kafka resource name
+spec:
+  replicas: 1
+  roles: [controller, broker]
+  storage:
+    type: jbod
+    volumes:
+      - id: 0
+        type: persistent-claim
+        size: 5Gi
+        deleteClaim: false
+  resources:
+    requests: {cpu: 250m, memory: 768Mi}
+    limits: {cpu: "1", memory: 1Gi}
