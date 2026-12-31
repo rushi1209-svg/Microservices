@@ -1,0 +1,37 @@
+# DRAFT: one SCRAM login shared by the four processors. NOT APPLIED, NOT TESTED.
+# The user operator creates a Secret named `processors` in this namespace with the
+# generated password. Production should use one user per processor with ACLs limited
+# to what that processor reads and writes; one shared user keeps the first test simple.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaUser
+metadata:
+  name: processors
+  namespace: kafka
+  labels: {strimzi.io/cluster: events}
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource: {type: topic, name: raw.events.v1, patternType: literal}
+        operations: [Describe, Read, Write]
+      - resource: {type: topic, name: normalised.events.v1, patternType: literal}
+        operations: [Describe, Read, Write]
+      - resource: {type: topic, name: ngsi-ld.entities.v1, patternType: literal}
+        operations: [Describe, Read, Write]
+      - resource: {type: topic, name: raw.events.dlq.v1, patternType: literal}
+        operations: [Describe, Write]
+      - resource: {type: topic, name: normalised.events.dlq.v1, patternType: literal}
+        operations: [Describe, Write]
+      - resource: {type: topic, name: ngsi-ld.entities.dlq.v1, patternType: literal}
+        operations: [Describe, Write]
+      # Consumer groups equal the processor release names (see helm/processor).
+      - resource: {type: group, name: normaliser, patternType: literal}
+        operations: [Read]
+      - resource: {type: group, name: raw-archiver, patternType: literal}
+        operations: [Read]
+      - resource: {type: group, name: ngsi-ld-mapper, patternType: literal}
+        operations: [Read]
+      - resource: {type: group, name: history-writer, patternType: literal}
+        operations: [Read]
