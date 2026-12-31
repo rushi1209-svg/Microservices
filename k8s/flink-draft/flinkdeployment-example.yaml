@@ -1,0 +1,71 @@
+# DRAFT: example Flink job reading and writing Kafka (MSK). NOT APPLIED, NOT TESTED.
+# There is no job image or jar in this repo: every REPLACE_ME must be filled in first.
+# It shows the shape (state in S3, savepoint upgrades, Kafka credentials from a Secret),
+# not a working pipeline. Not referenced by any numbered argocd/NN-*.yaml.
+apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: normaliser-flink
+  namespace: dev
+spec:
+  # Image built from flink:1.20 plus the job jar at /opt/flink/usrlib/job.jar. Pin a SHA tag,
+  # like the processors (the pipeline rule is SHA-only, no `latest`).
+  image: REPLACE_ME/normaliser-flink:REPLACE_WITH_COMMIT_SHA
+  imagePullPolicy: IfNotPresent
+  flinkVersion: v1_20
+  serviceAccount: flink # created by the operator chart (rbac.create)
+
+  flinkConfiguration:
+    taskmanager.numberOfTaskSlots: "2"
+
+    # State: RocksDB, checkpoints and savepoints in S3. The bucket is a Terraform TODO.
+    state.backend.type: rocksdb
+    state.checkpoints.dir: s3://REPLACE_ME-flink-state/dev/normaliser/checkpoints
+    state.savepoints.dir: s3://REPLACE_ME-flink-state/dev/normaliser/savepoints
+    execution.checkpointing.interval: 60s
+    execution.checkpointing.mode: EXACTLY_ONCE
+    execution.checkpointing.min-pause: 30s
+
+    # Required for last-state / savepoint upgrades to survive a JobManager restart.
+    high-availability.type: kubernetes
+    high-availability.storageDir: s3://REPLACE_ME-flink-state/dev/normaliser/ha
+
+    # Let the operator pick parallelism from load (needs metrics enabled on the job).
+    job.autoscaler.enabled: "false" # set "true" once the baseline is understood
+
+  jobManager:
+    resource: {memory: "1024m", cpu: 0.5}
+  taskManager:
+    resource: {memory: "2048m", cpu: 1}
+
+  # Environment shared by the JobManager and TaskManagers.
+  podTemplate:
+    spec:
+      containers:
+        - name: flink-main-container
+          env:
+            # S3 filesystem plugin (state, savepoints). Match the Flink version.
+            - name: ENABLE_BUILT_IN_PLUGINS
+              value: flink-s3-fs-hadoop-1.20.0.jar
+            # Not a secret. TODO: the MSK SASL/SCRAM bootstrap string from the Terraform output.
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: REPLACE_ME-b-1.example.kafka.us-east-1.amazonaws.com:9096
+            # Credentials from a Secret that an ExternalSecret should create from
+            # Secrets Manager (same pattern as helm/processor/templates/externalsecret.yaml).
+            # That ExternalSecret does not exist for Flink yet.
+            - name: KAFKA_USERNAME
+              valueFrom: {secretKeyRef: {name: normaliser-flink-kafka, key: username}}
+            - name: KAFKA_PASSWORD
+              valueFrom: {secretKeyRef: {name: normaliser-flink-kafka, key: password}}
+      # S3 access: bind the `flink` ServiceAccount to an IAM role with EKS Pod Identity
+      # (a new entry in terraform/aws; none exists today).
+
+  job:
+    jarURI: local:///opt/flink/usrlib/job.jar
+    # entryClass: REPLACE_ME            # if the jar manifest has no main class
+    args: ["--input-topic", "raw.events.v1", "--output-topic", "normalised.events.v1"]
+    parallelism: 2 # keep <= the input topic's partition count (6)
+    state: running
+    # savepoint: take a savepoint, stop, redeploy, restore: safest for a stateful change.
+    # last-state: faster, resumes from the latest checkpoint.
+    upgradeMode: savepoint

@@ -1,0 +1,55 @@
+# DRAFT: Apache Flink Kubernetes Operator. NOT APPLIED, NOT TESTED.
+#
+# Lives in argocd/draft/ on purpose: the numbered argocd/NN-*.yaml files are the ones
+# that get applied, and nothing applies this folder. Flink is not used by the current
+# stateless processors (POC-10); install this only if a job needs state, windows,
+# joins or exactly-once. To adopt it, move it to argocd/23-flink-operator.yaml.
+#
+# Same pattern as argocd/22-keda.yaml. ServerSideApply: the Flink CRDs are large.
+#
+# TODO before use:
+#   - confirm the chart version and repo URL. Apache hosts only recent releases under
+#     downloads.apache.org (older ones move to archive.apache.org), and the repo path
+#     contains the version.
+#   - the admission webhook needs cert-manager. This repo has none, so it is OFF below.
+#     With it off, a bad FlinkDeployment is rejected by the operator at reconcile time
+#     instead of at apply time. Install cert-manager and set webhook.create: true to fix that.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: flink-operator
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://downloads.apache.org/flink/flink-kubernetes-operator-1.10.0/
+    chart: flink-kubernetes-operator
+    targetRevision: "1.10.0"
+    helm:
+      releaseName: flink-operator
+      values: |
+        # Only manage Flink jobs in the dev namespace. Add stage/prod when they exist.
+        watchNamespaces:
+          - dev
+        webhook:
+          create: false          # needs cert-manager, see header
+        # The operator creates the `flink` ServiceAccount and Role in each watched namespace.
+        rbac:
+          create: true
+        defaultConfiguration:
+          create: true
+          append: true
+          flink-conf.yaml: |+
+            # Expose operator metrics for the kube-prometheus-stack (add a PodMonitor to scrape port 9999).
+            kubernetes.operator.metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+            kubernetes.operator.metrics.reporter.prom.port: 9999
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: flink-operator
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

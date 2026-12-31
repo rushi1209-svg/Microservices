@@ -1,0 +1,24 @@
+# DRAFT: Argo CD Application that deploys the example FlinkDeployment in
+# k8s/flink-draft/. NOT APPLIED, NOT TESTED. Needs the operator (flink-operator.yaml)
+# installed first, because the FlinkDeployment CRD comes from it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: flink-job-example-dev
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/rushi1209-svg/Microservices.git
+    targetRevision: main
+    path: k8s/flink-draft
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: dev
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      # The FlinkDeployment CRD is not in the cluster until the operator Application has synced.
+      - SkipDryRunOnMissingResource=true
