@@ -51,3 +51,47 @@ sequenceDiagram
     S-->>J: restore from savepoint
     J->>M: resume from saved offsets
 ```
+
+## 3. MSK and Flink together
+
+```mermaid
+flowchart LR
+    SRC["Producers"] --> T1[("MSK topic<br/>input")]
+    subgraph EKS["EKS cluster"]
+        OP["Flink Operator"]
+        subgraph JOB["FlinkDeployment"]
+            JM["JobManager"]
+            TM["TaskManagers<br/>windows, joins, state"]
+        end
+        OP -->|manages| JOB
+    end
+    T1 --> TM
+    TM --> T2[("MSK topic<br/>output")]
+    TM --> DB[("PostgreSQL / S3")]
+    TM -. "checkpoints" .-> S3[("S3 state store")]
+    GIT["Git + Argo CD"] -->|"FlinkDeployment YAML"| OP
+```
+
+## 4. Fit to this project
+
+```mermaid
+flowchart LR
+    RAW[("raw.events.v1")] --> N["normaliser"]
+    N --> NORM[("normalised.events.v1")]
+    NORM --> M["ngsi-ld-mapper"]
+    M --> ENT[("ngsi-ld.entities.v1")]
+    ENT --> HW["history-writer"]
+    HW --> DB[("PostgreSQL")]
+    RAW --> RA["raw-archiver"] --> S3[("object storage")]
+
+    ESO["External Secrets<br/>AWS Secrets Manager"] -. "SASL creds" .-> N
+    KEDA["KEDA"] -- "reads lag, scales" --> N
+
+    FL["Flink job (not in repo,<br/>only if stateful logic is needed)"]:::future
+    NORM -.-> FL -.-> ENT
+
+    classDef future stroke-dasharray: 5 5,stroke:#999,color:#666
+```
+
+Solid lines exist today. The Kafka broker behind the topics is still a placeholder (O1, O2);
+it could be Amazon MSK or Strimzi (`docs/kafka-options.md`).
