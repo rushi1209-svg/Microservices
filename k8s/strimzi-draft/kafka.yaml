@@ -1,0 +1,41 @@
+# DRAFT: the Kafka cluster itself. NOT APPLIED, NOT TESTED.
+# Bootstrap address once running: events-kafka-bootstrap.kafka.svc.cluster.local:9093
+#
+# Chosen to look like Amazon MSK from a client's point of view: TLS only and SASL/SCRAM-SHA-512,
+# no PLAIN, topics are not auto-created. That way the processors see the same auth in dev
+# and in MSK-backed environments.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: Kafka
+metadata:
+  name: events
+  namespace: kafka
+  annotations:
+    strimzi.io/node-pools: enabled
+    strimzi.io/kraft: enabled
+spec:
+  kafka:
+    version: 3.9.0
+    metadataVersion: 3.9-IV0
+    listeners:
+      - name: tls
+        port: 9093
+        type: internal
+        tls: true
+        authentication:
+          type: scram-sha-512
+    authorization:
+      type: simple          # ACLs come from KafkaUser (see kafkauser-processors.yaml)
+    config:
+      auto.create.topics.enable: false
+      # One broker, so replication factors are 1. MSK in the Terraform draft uses 3 and
+      # min.insync.replicas=2; raise these together with the node pool when you add nodes.
+      default.replication.factor: 1
+      min.insync.replicas: 1
+      offsets.topic.replication.factor: 1
+      transaction.state.log.replication.factor: 1
+      transaction.state.log.min.isr: 1
+      num.partitions: 6
+      log.retention.hours: 168
+  entityOperator:
+    topicOperator: {}       # reconciles KafkaTopic resources
+    userOperator: {}        # reconciles KafkaUser resources and their Secrets
