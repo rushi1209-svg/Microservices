@@ -16,3 +16,6 @@ The write-ups in `POC/` build on each other. Read them in order.
 | 10 | Stream processors, pipeline hardening, KEDA autoscaling |
 
 Diagrams: `POC/Smart-City-CICD-Architecture.pdf`, `POC/Multi-Environment Deployment Design.pdf`.
+
+Kafka and draft manifests: `docs/kafka-options.md`, `docs/drafts.md`.
+MSK and Flink diagrams: `docs/msk-flink-diagrams.md`, `docs/diagrams/msk-flink.pdf`.
